@@ -1,0 +1,29 @@
+# =====================================================================
+# 开发环境叠加配置（spring.profiles.active 含 dev 时生效）
+# 依据：docs/architecture-design.md §4.5「配置与环境隔离」
+# =====================================================================
+
+# 开发环境打开 SQL 日志，方便联调；演示/生产环境不配这一项（减少控制台噪音）
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+logging:
+  level:
+    com.easystock: debug
+
+# 开发环境固定后端端口，与前端 vite.config.ts 的 proxy target 对齐
+server:
+  port: 8080
+
+# 接口文档：开发期全开
+knife4j:
+  enable: true
+
+# 演示环境只需把 easy-stock.cors.allowed-origins 追加局域网地址；
+# 推荐实际走 Vite proxy，从源头消灭跨域。
+easy-stock:
+  cors:
+    # 4173 是 `npm run preview`（预览构建产物）的默认端口。产物验收时前端不再走
+    # Vite 的 dev proxy，浏览器会带 Origin: http://localhost:4173，不放行就是 403 Invalid CORS request。
+    allowed-origins: http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173

@@ -1,0 +1,113 @@
+# =====================================================================
+# 存易通 EasyStock · 后端主配置
+# 依据：docs/architecture-design.md §4.5.1「配置项清单（13 个键）」
+#
+# ⚠ 数据库口令不入库：
+#    本机 MySQL 口令请写在同目录的 application-local.yml（已被 .gitignore 忽略），
+#    内容只需两行：
+#        spring:
+#          datasource:
+#            password: 你的本机口令
+#    本文件下方已通过 spring.profiles.active 引入 local；该文件缺失时 Spring 静默忽略，
+#    启动会报「Access denied for user」，属预期行为。
+# =====================================================================
+
+spring:
+  application:
+    name: easy-stock-server
+  # dev = 开发环境（application-dev.yml）；local = 本机私密配置（application-local.yml，不入库）
+  profiles:
+    active: dev,local
+
+  # ---------------- 数据源（MySQL 8 + Druid） ----------------
+  datasource:
+    url: jdbc:mysql://localhost:3306/easy_stock?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: root
+    # password: ← 写在 application-local.yml，不写在这里
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    type: com.alibaba.druid.pool.DruidDataSource
+    druid:
+      initial-size: 5
+      min-idle: 5
+      max-active: 20
+      max-wait: 60000
+      test-while-idle: true
+      test-on-borrow: false
+      validation-query: SELECT 1
+      time-between-eviction-runs-millis: 60000
+
+  # ---------------- Jackson ----------------
+  # ⚠ 不要在这里配 default-property-inclusion: non_null：
+  #    openapi.yaml 要求 Result 的 code/message/data 三者必填，data 为 null 时也必须下发；
+  #    D45 也要求成本类字段无权限时原样下发 null，禁止被序列化层抹掉或兜底成 0。
+  jackson:
+    time-zone: Asia/Shanghai
+    date-format: yyyy-MM-dd HH:mm:ss
+
+  # ---------------- 静态资源 ----------------
+  # 保持 true，否则 Knife4j 的 /doc.html 与 /webjars/** 会 404。
+  web:
+    resources:
+      add-mappings: true
+
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 10MB
+
+# ---------------- 服务端口（8080，Context Path 为空）----------------
+server:
+  port: 8080
+  error:
+    include-message: never
+    include-stacktrace: never
+
+# ---------------- MyBatis-Plus ----------------
+mybatis-plus:
+  configuration:
+    # 下划线转驼峰，关掉会导致 avgCost 全为 null
+    map-underscore-to-camel-case: true
+    # SQL 日志：dev 在 application-dev.yml 里打开，这里保持关闭
+    # log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    db-config:
+      # 雪花 ID —— 这就是 D47「Long 型 ID 一律序列化为 String」的由来：
+      # 雪花值会超过 JS 安全整数上限 2^53，前端用 Number 接收会丢精度。
+      id-type: assign_id
+      logic-delete-field: del_flag
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+  mapper-locations: classpath*:mapper/**/*.xml
+  type-aliases-package: com.easystock.domain.entity
+
+# ---------------- JWT ----------------
+# secret 不得硬编码在 Java 代码里（site-spec §6.2）；泄露 = 可伪造任意角色 token。
+# 部署前请替换为 32 位以上随机串。
+jwt:
+  secret: easystock-demo-secret-please-change-me-32bytes-min
+  expire-hours: 8            # 8 小时 = 28800 秒
+
+# ---------------- 业务配置 ----------------
+easy-stock:
+  bootstrap:
+    # D40：首个管理员账号由 AdminBootstrap 在启动时创建（BCrypt 哈希 SQL 算不出来）
+    admin-username: admin
+    admin-password: 123456   # 管理员初始口令，与 docs 五处文档口径一致（123456）；演示环境使用，上线前应修改（D40）
+    admin-real-name: 系统管理员
+  alert:
+    cron: 0 0 9 * * ?        # 每日 09:00 扫描库存预警；也可 POST /api/alerts/scan 手动触发
+  cors:
+    # CORS 允许来源，精确配置，不使用 "*"
+    allowed-origins: http://localhost:5173,http://127.0.0.1:5173
+
+knife4j:
+  enable: true               # /doc.html 接口文档；答辩现场演示 69 个接口
+
+file:
+  upload-dir: ./uploads      # 商品图存放目录（可选功能）
+
+# ---------------- 日志 ----------------
+logging:
+  level:
+    root: info
+    com.easystock: info

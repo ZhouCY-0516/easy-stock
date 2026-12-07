@@ -1,0 +1,5554 @@
+openapi: 3.1.0
+
+# ============================================================================
+# 存易通 EasyStock · OpenAPI 3.1 接口文档
+# ----------------------------------------------------------------------------
+# 本文件是 docs/site-spec.md §5「接口契约表」的**机器可读镜像**。
+# 唯一事实来源 = site-spec.md §5；两者不一致时以 site-spec.md 为准，并回报主理人裁定。
+# 契约冻结：字段名 / 类型 / 可空性 / 枚举值 / 错误码一律照抄 site-spec §5，未做任何改写。
+# D44：已删除 site-spec 原 §5.16 审计留痕查询模块（原编号 #70），接口总数 70 → 69。
+#      本文件因此不再包含该模块的路径、标签与权限码；其数据表本身保留，仅删除对外查询接口。
+#      注：sys_operation_log 表本身保留，仅删除对外查询接口。
+#
+# ⚠ YAML 书写纪律：未加引号的标量里若出现「空格 + #」，其后内容会被当作注释静默丢弃。
+#   凡 description / summary 里带接口编号（如 #53、#20）的，一律用单引号包裹整段。
+#   症状：源码看着是完整一句话，yaml.safe_load 出来只剩半句，不报错、肉眼不可见；
+#        一旦用 openapi-generator / Knife4j 出 TS 类型或文档，注释会断在半句。
+#   自检：改完必须跑一遍 yaml.safe_load，比对 description 是否与源码一致。
+# ============================================================================
+
+info:
+  title: 存易通 EasyStock 接口文档
+  version: 1.0.0
+  summary: 小微企业进销存管理系统 · 前后端并行开发的唯一机器可读契约（69 个接口）
+  description: |
+    ## 唯一事实来源
+    本文件的唯一事实来源是 `docs/site-spec.md` §5「接口契约表」（含 §5.1 通用约定、§5.2 权限码清单）
+    与 §4「数据库设计」。两者不一致时**以 site-spec.md 为准**，并回报主理人裁定后再改。
+
+    ## 基础约定（对齐 site-spec §5.1）
+    - **Base Path**：`/api`。前端 Vite dev server 通过 proxy 将 `/api` 代理到 `http://localhost:8080`，
+      生产直连则为 `http://localhost:8080/api`。
+    - **统一响应体**：所有接口（**包括登录**）一律包装为 `{ code, message, data }`，
+      成功时 `code = 0`、`message = "操作成功"`。前端只按 `code` 分支，`data` 的类型按本文件下发。
+    - **认证方式**：JWT Bearer。除 `POST /api/auth/login` 外，所有请求必须携带
+      `Authorization: Bearer <token>` 请求头。本文件已配置全局 `security`，
+      登录接口单独声明 `security: []` 覆盖全局。
+    - **分页入参**：`pageNum`（int，默认 1）+ `pageSize`（int，默认 10），GET 用 query、POST 用 body 均可。
+    - **分页出参**：`{ records: [], total, pageNum, pageSize, pages }`。
+      **数组字段固定叫 `records`**（对齐 MyBatis-Plus `IPage`，前端 ProTable 只认这个名字，全库硬约定）。
+    - **多值筛选**（D18③ / D20）：列表接口的**枚举型筛选参数**支持逗号分隔多值，
+      如 `status=1,2`、`bizType=INBOUND,OUTBOUND`、`alertType=LOW,HIGH`；单值写法 `status=1` 行为向后兼容。
+    - **报表扩展字段**：仅 `GET /api/reports/sales/summary`（追加 `summary`）与
+      `GET /api/reports/profit/list`（传入 `trendGroupBy` 时追加 `trend`）在 `PageResult` 之外追加字段（D20）。
+    - **错误码传输（D46）**：**HTTP 状态码恒为 200**，业务码一律放在响应体 `code`。
+      前后端**只按 `body.code` 分支**，不写第二套；后端用 `@RestControllerAdvice` 统一包装。
+    - **ID 序列化（D47）**：所有 `Long` 型 ID（含雪花 ID、主键与外键 `xxxId`、`permissionIds` 元素、
+      以及新建接口返回的 `ResultOfId.data`）**一律以字符串下发**，避免超过 2^53 时 JS 丢精度。
+      后端配置 Jackson 全局 `Long → String`；前端 TS 类型按 `string`，**禁止 `number`**。
+      **例外**：数量与金额仍是数字（`quantity` / `amount` / `avgCost` / `unitPrice` 等），不得串化。
+    - **命名规范**：全部 lowerCamelCase；时间 `yyyy-MM-dd HH:mm:ss`；日期 `yyyy-MM-dd`；
+      金额单位「元」，接口返回数字（前端 `toFixed(2)` 展示）；数量返回数字。
+    - **空值**：对象为空返回 `null`，集合为空返回 `[]`，**禁止返回 null 数组**。
+    - **删除**：全部为逻辑删除（`del_flag = 1`）。
+    - **幂等**：写操作不做幂等 Token，靠「单据状态前置校验 + `UPDATE ... WHERE status = 1` 影响行数」保证不重复过账。
+
+    ## 错误码（前后端共用一份）
+    | code | 含义 | 前端处理 |
+    |---|---|---|
+    | `0` | 成功 | 正常渲染 |
+    | `400` | 参数校验失败 | `ElMessage.error(message)`，message 内含首个错误字段描述 |
+    | `401` | 未登录 / Token 过期 | 清空 token → `router.replace('/login')` |
+    | `403` | 无权限 | `ElMessage.error('你没有该操作权限')` |
+    | `404` | 资源不存在 | `ElMessage.error(message)` |
+    | `409` | 业务冲突（库存不足 / 单据状态不允许 / 编码重复 / 存在关联数据不可删） | `ElMessage.warning(message)`，直接展示后端 message |
+    | `500` | 系统异常 | `ElMessage.error('系统繁忙，请稍后再试')` + `console.error` |
+
+    ## 演示数据口径（决策 D24 / D25，所有 example 以此为准）
+    入库两批 `100 @ 18.00` 与 `100 @ 20.00` → 移动加权平均成本 `19.0000` → 售价 `26.00`
+    → 出库 `185` → 销售额 `4810.00` / 成本 `3515.00` / 毛利 `1295.00` / 毛利率 `26.92%`。
+    **严禁出现已作废的旧演示单价（旧进货价 / 旧售价系列口径），一切金额以本段演示口径为准。**
+
+    ## 权限
+    各操作的所需权限码写在 `description` 的「需要权限：」行。
+    完整权限码清单见 site-spec §5.2；与同期下线模块对应的那个权限码已按 D44 移除，本文件不再出现。
+  contact:
+    name: 成都东软学院 · 软件工程期末作业 · EasyStock 项目组
+  license:
+    name: 课程作业专用 · 未授权不得分发
+
+servers:
+  - url: /api
+    description: 相对 Base Path（默认）。前端 Vite proxy 代理到此前缀；等价于后端 http://localhost:8080/api。
+  - url: http://localhost:8080/api
+    description: 生产 / 直连后端地址（site-spec §5.1：端口不改则后端默认 8080）。
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: 认证
+    description: "`/api/auth`（4 个接口，#1–#4）。登录、获取当前用户信息、登出、修改密码。除登录外均需登录态。"
+  - name: 工作台
+    description: "`/api/dashboard`（1 个接口，#5）。首页 KPI 汇总、近 7 日趋势、近 30 日 TOP5 商品、待办卡片。"
+  - name: 商品分类
+    description: "`/api/categories`（5 个接口，#6–#10）。两级分类树、下拉选项、增删改。"
+  - name: 商品
+    description: "`/api/products`（6 个接口，#11–#16）。商品档案、分页列表、下拉选项、详情、增删改。"
+  - name: 供应商
+    description: "`/api/suppliers`（6 个接口，#17–#22）。供应商档案 CRUD。"
+  - name: 客户
+    description: "`/api/customers`（6 个接口，#23–#28）。客户档案 CRUD，字段与供应商同构。"
+  - name: 采购入库单
+    description: "`/api/inbound-orders`（8 个接口，#29–#36）。草稿 → 待审核 → 已完成 → 已冲销 状态机，审核通过即加库存并更新移动加权平均成本。"
+  - name: 销售出库单
+    description: "`/api/outbound-orders`（8 个接口，#37–#44）。审核通过扣库存（§6.3 防超卖 CAS），按当时移动加权平均价结转出库成本。"
+  - name: 盘点
+    description: "`/api/stocktakes`（7 个接口，#45–#51）。按分类建单并自动带出账面数快照，审核时按差异生成盘盈/盘亏流水。"
+  - name: 库存
+    description: "`/api/inventory`（2 个接口，#52–#53）。实时库存查询与库存流水台账查询。"
+  - name: 库存预警
+    description: "`/api/alerts`（3 个接口，#54–#56）。预警记录列表、处理、手动触发扫描。"
+  - name: 报表
+    description: "`/api/reports`（4 个接口，#57–#60）。销售汇总/趋势、利润汇总/榜单。利润类接口仅 ADMIN 可见。"
+  - name: 用户
+    description: "`/api/users`（5 个接口，#61–#65）。用户 CRUD 与启停。"
+  - name: 角色
+    description: "`/api/roles`、`/api/permissions`（4 个接口，#66–#69）。角色列表、权限树、角色权限的读写。"
+
+paths:
+
+    # ==================================================================
+    # 5.3 认证模块 /api/auth（#1–#4）
+    # ==================================================================
+    /auth/login:
+      post:
+        tags: [认证]
+        summary: 用户登录，换取 JWT 令牌与菜单权限
+        operationId: login
+        description: |
+          #1。唯一不需要鉴权的接口。返回 JWT、当前用户信息与动态路由菜单树。
+
+          **需要权限**：匿名（无需 token）
+        security: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginDTO'
+        responses:
+          '200':
+            description: 成功。注意已按 §5.1 包装 Result。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfLoginVO'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          # 【补录】账号或密码不正确时返回 code=401，message=「账号或密码不正确」。
+          # 原契约只写了 200/400/409/500，漏了 401 —— 但 mock（auth.mock.ts）与
+          # 前端拦截器（api/request.ts 的 401 分支）一直都是 401 口径。
+          # 后端已按 401 实现并实测（M1 联调确认），此处把契约补齐，使三方口径一致。
+          # ⚠ 注意：本接口是匿名接口，这里的 401 是**业务码**（body.code），
+          #    HTTP 状态码仍恒为 200（D46），与其它接口的「token 失效 401」语义不同：
+          #    那条走 JwtInterceptor，这条走账号密码校验。
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /auth/userInfo:
+      get:
+        tags: [认证]
+        summary: 获取当前登录用户信息（含权限码与菜单树）
+        operationId: getCurrentUserInfo
+        description: |
+          #2。用于刷新页面后重建用户态：前端发现 localStorage 里有 token 但 Pinia 为空时调用。
+
+          **需要权限**：登录即可（无需具体权限码）
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfUserInfoVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /auth/logout:
+      post:
+        tags: [认证]
+        summary: 退出登录
+        operationId: logout
+        description: |
+          #3。JWT 无状态，后端不做黑名单；前端退出时清空 token 与 Pinia 用户态并跳转 /login。
+
+          **需要权限**：登录即可（无需具体权限码）
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /auth/password:
+      put:
+        tags: [认证]
+        summary: 修改当前登录用户密码
+        operationId: changePassword
+        description: |
+          #4。旧密码校验失败返回 **409**（业务冲突，前端 ElMessage.warning 直接展示 message）。
+
+          **需要权限**：登录即可（无需具体权限码）
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangePasswordDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.4 工作台 /api/dashboard（#5）
+    # ==================================================================
+    /dashboard/summary:
+      get:
+        tags: [工作台]
+        summary: 首页工作台 KPI 汇总（今日/本月销售、库存总值、待办）
+        operationId: getDashboardSummary
+        description: |
+          #5。一次返回首页所需的全部数据：今日与本月 KPI、近 7 日趋势、近 30 日 TOP5 商品、待办卡片。
+
+          **需要权限**：`dashboard:view`
+
+          **角色口径**：利润字段 `monthProfit` 非 ADMIN 时返回 `null`（对齐 D10 利润仅管理员可见）。
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfDashboardSummaryVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.5 商品分类 /api/categories（#6–#10）
+    # ==================================================================
+    /categories/tree:
+      get:
+        tags: [商品分类]
+        summary: 查询分类两级树
+        operationId: listCategoryTree
+        description: |
+          #6。返回两级树；停用分类一并返回，由前端决定是否置灰。
+
+          **需要权限**：`category:list`
+        parameters:
+          - name: q
+            in: query
+            required: false
+            description: |
+              关键字（分类编码或名称模糊匹配），可选。
+
+              **命中语义**：返回 = 直接命中的节点 + 其父级（维持树形上下文）+ 其直接子节点。
+              只回命中节点会让二级分类变成「根节点」孤立出现，前端渲染出一棵假树；
+              带上父级才能保证「命中项永远挂在他原本的层级上」。
+            schema:
+              type: string
+            example: 办公
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfCategoryTreeVOList'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /categories/select:
+      get:
+        tags: [商品分类]
+        summary: 分类下拉选项（仅启用项）
+        operationId: listCategoryOptions
+        description: |
+          #7。仅返回启用的分类，用于商品表单的父级下拉与列表筛选。
+
+          **需要权限**：`category:list`
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfCategoryOptionVOList'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /categories:
+      post:
+        tags: [商品分类]
+        summary: 新增分类
+        operationId: createCategory
+        description: |
+          #8。一级分类 parentId 传 0；编码重复返回 **409**。
+
+          **需要权限**：`category:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryDTO'
+        responses:
+          '200':
+            description: 成功，data 为新建 id。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfId'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /categories/{id}:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 分类主键。
+          schema:
+            type: string
+          example: '1'
+      put:
+        tags: [商品分类]
+        summary: 修改分类
+        operationId: updateCategory
+        description: |
+          #9。不变更父级时 parentId 可不传；编码重复返回 **409**。
+
+          **需要权限**：`category:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      delete:
+        tags: [商品分类]
+        summary: 删除分类（逻辑删除）
+        operationId: deleteCategory
+        description: |
+          #10。**存在子分类或已关联商品时返回 409**（引导用户改为「停用」）。
+
+          **需要权限**：`category:edit`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.6 商品 /api/products（#11–#16）
+    # ==================================================================
+    /products:
+      get:
+        tags: [商品]
+        summary: 商品分页列表
+        operationId: listProducts
+        description: |
+          #11。支持按分类、关键字（名称或编码模糊）、状态筛选；`alertOnly=true` 时仅返回低于下限或高于上限的商品。
+          `status` 支持逗号分隔多值（§5.1 多值筛选，如 `status=1,2`）。
+
+          **需要权限**：`product:list`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - name: categoryId
+            in: query
+            required: false
+            description: 分类 id，可选。
+            schema:
+              type: string
+            example: '1'
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字，商品名称或编码模糊匹配。
+            schema:
+              type: string
+            example: A4
+          - name: status
+            in: query
+            required: false
+            description: '商品状态，**支持逗号分隔多值**（如 `1,2`）；1 在售 / 0 停售。不传则不过滤。'
+            schema:
+              type: string
+            example: '1'
+          - $ref: '#/components/parameters/AlertOnly'
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（数组字段固定叫 records）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPageProductVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      post:
+        tags: [商品]
+        summary: 新增商品
+        operationId: createProduct
+        description: |
+          #14。**编码重复返回 409**；新增成功后同步在 inv_stock 插入一条 quantity=0 的库存记录。
+
+          **需要权限**：`product:create`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductDTO'
+        responses:
+          '200':
+            description: 成功，data 为新建 id。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfId'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /products/select:
+      get:
+        tags: [商品]
+        summary: 商品下拉选项（限 20 条）
+        operationId: listProductOptions
+        description: |
+          #12。用于单据明细快速选择商品，最多返回 20 条，带出库存便于前端即时判断是否超卖。
+
+          **需要权限**：`product:list`
+        parameters:
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字（名称或编码）。
+            schema:
+              type: string
+            example: A4
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfProductOptionVOList'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /products/{id}:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 商品主键。
+          schema:
+            type: string
+          example: '1'
+      get:
+        tags: [商品]
+        summary: 商品详情
+        operationId: getProduct
+        description: |
+          #13。返回单个商品，含当前可用库存 quantity 与预警标记 alertFlag。
+
+          **需要权限**：`product:list`
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfProductVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      put:
+        tags: [商品]
+        summary: 修改商品
+        operationId: updateProduct
+        description: |
+          #15。编码重复返回 **409**。修改 min/max 阈值后下一次预警扫描即按新值判定。
+
+          **需要权限**：`product:update`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      delete:
+        tags: [商品]
+        summary: 删除商品（逻辑删除）
+        operationId: deleteProduct
+        description: |
+          #16。**存在历史单据明细时返回 409**（应改「停售」代替删除，避免历史单据失去商品快照来源）。
+
+          **需要权限**：`product:delete`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.7 供应商 /api/suppliers（#17–#22）
+    # ==================================================================
+    /suppliers:
+      get:
+        tags: [供应商]
+        summary: 供应商分页列表
+        operationId: listSuppliers
+        description: |
+          #17。`status` 支持逗号分隔多值（§5.1）。
+
+          **需要权限**：`supplier:list`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字（供应商名称或编码模糊）。
+            schema:
+              type: string
+            example: 晨光
+          - name: status
+            in: query
+            required: false
+            description: '状态，**支持逗号分隔多值**；1 启用 / 0 停用。'
+            schema:
+              type: string
+            example: '1'
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（records）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPageSupplierVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      post:
+        tags: [供应商]
+        summary: 新增供应商
+        operationId: createSupplier
+        description: |
+          #20。**编码重复返回 409**。
+
+          **需要权限**：`supplier:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierDTO'
+        responses:
+          '200':
+            description: 成功，data 为新建 id。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfId'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /suppliers/select:
+      get:
+        tags: [供应商]
+        summary: 供应商下拉选项
+        operationId: listSupplierOptions
+        description: |
+          #18。用于入库单往来对象下拉。
+
+          **需要权限**：`supplier:list`
+        parameters:
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字（名称模糊）。
+            schema:
+              type: string
+            example: 晨光
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfSupplierOptionVOList'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /suppliers/{id}:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 供应商主键。
+          schema:
+            type: string
+          example: '1'
+      get:
+        tags: [供应商]
+        summary: 供应商详情
+        operationId: getSupplier
+        description: |
+          #19。
+
+          **需要权限**：`supplier:list`
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfSupplierVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      put:
+        tags: [供应商]
+        summary: 修改供应商
+        operationId: updateSupplier
+        description: |
+          #21。
+
+          **需要权限**：`supplier:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      delete:
+        tags: [供应商]
+        summary: 删除供应商（逻辑删除）
+        operationId: deleteSupplier
+        description: |
+          #22。**存在入库单引用时返回 409**（建议改「停用」）。
+
+          **需要权限**：`supplier:edit`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.8 客户 /api/customers（#23–#28，与供应商同构）
+    # ==================================================================
+    /customers:
+      get:
+        tags: [客户]
+        summary: 客户分页列表
+        operationId: listCustomers
+        description: |
+          #23。`status` 支持逗号分隔多值（§5.1）。
+
+          **需要权限**：`customer:list`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字（客户名称或编码模糊）。
+            schema:
+              type: string
+            example: 智汇
+          - name: status
+            in: query
+            required: false
+            description: '状态，**支持逗号分隔多值**；1 启用 / 0 停用。'
+            schema:
+              type: string
+            example: '1'
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（records）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPageCustomerVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      post:
+        tags: [客户]
+        summary: 新增客户
+        operationId: createCustomer
+        description: |
+          #26。**编码重复返回 409**。
+
+          **需要权限**：`customer:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerDTO'
+        responses:
+          '200':
+            description: 成功，data 为新建 id。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfId'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /customers/select:
+      get:
+        tags: [客户]
+        summary: 客户下拉选项
+        operationId: listCustomerOptions
+        description: |
+          #24。用于出库单往来对象下拉。
+
+          **需要权限**：`customer:list`
+        parameters:
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字（名称模糊）。
+            schema:
+              type: string
+            example: 智汇
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfCustomerOptionVOList'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /customers/{id}:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 客户主键。
+          schema:
+            type: string
+          example: '1'
+      get:
+        tags: [客户]
+        summary: 客户详情
+        operationId: getCustomer
+        description: |
+          #25。
+
+          **需要权限**：`customer:list`
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfCustomerVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      put:
+        tags: [客户]
+        summary: 修改客户
+        operationId: updateCustomer
+        description: |
+          #27。
+
+          **需要权限**：`customer:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      delete:
+        tags: [客户]
+        summary: 删除客户（逻辑删除）
+        operationId: deleteCustomer
+        description: |
+          #28。**存在出库单引用时返回 409**（建议改「停用」）。
+
+          **需要权限**：`customer:edit`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.9 采购入库单 /api/inbound-orders（#29–#36）
+    # 状态机：0 草稿 → 1 待审核 → 2 已完成（技术态「已审核」）→ 3 已冲销
+    # ==================================================================
+    /inbound-orders:
+      get:
+        tags: [采购入库单]
+        summary: 入库单分页列表
+        operationId: listInboundOrders
+        description: |
+          #29。列表不含 items 明细（减体积），`items` 为 null。
+          `status` 支持逗号分隔多值（§5.1，如 `status=1,2` 表示待审核或已完成）。
+
+          **需要权限**：`inbound:list`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - name: status
+            in: query
+            required: false
+            description: '单据状态，**支持逗号分隔多值**；0 草稿 / 1 待审核 / 2 已完成 / 3 已冲销。'
+            schema:
+              type: string
+            example: '0,1'
+          - name: supplierId
+            in: query
+            required: false
+            description: 供应商 id。
+            schema:
+              type: string
+            example: '1'
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字（单据编号或商品名称模糊）。
+            schema:
+              type: string
+            example: RK2025
+          - $ref: '#/components/parameters/StartDate'
+          - $ref: '#/components/parameters/EndDate'
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（records）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPageInboundVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      post:
+        tags: [采购入库单]
+        summary: 新建入库单（落库为草稿）
+        operationId: createInboundOrder
+        description: |
+          #31。状态落库为 **0 草稿**；明细至少 1 条。数量需 > 0、单价需 >= 0（D21）。
+
+          **需要权限**：`inbound:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InboundDTO'
+        responses:
+          '200':
+            description: 成功，data 为新建 id。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfId'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /inbound-orders/{id}:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 入库单主键。
+          schema:
+            type: string
+          example: '1'
+      get:
+        tags: [采购入库单]
+        summary: 入库单详情（含明细）
+        operationId: getInboundOrder
+        description: |
+          #30。返回完整 items 明细。
+
+          **需要权限**：`inbound:list`
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfInboundVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      put:
+        tags: [采购入库单]
+        summary: 修改入库单（仅草稿）
+        operationId: updateInboundOrder
+        description: |
+          #32。**仅 status = 0 草稿可改，否则返回 409**。
+
+          **需要权限**：`inbound:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InboundDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      delete:
+        tags: [采购入库单]
+        summary: 删除入库单（仅草稿，逻辑删除）
+        operationId: deleteInboundOrder
+        description: |
+          #33。**仅 status = 0 草稿可删，否则返回 409**。
+
+          **需要权限**：`inbound:edit`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /inbound-orders/{id}/submit:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 入库单主键。
+          schema:
+            type: string
+          example: '1'
+      post:
+        tags: [采购入库单]
+        summary: 提交入库单审核（草稿 → 待审核）
+        operationId: submitInboundOrder
+        description: |
+          #34。状态 `0 → 1`；**非草稿返回 409**；前端须在非草稿态把该按钮置灰。
+
+          **需要权限**：`inbound:edit`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /inbound-orders/{id}/audit:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 入库单主键。
+          schema:
+            type: string
+          example: '1'
+      post:
+        tags: [采购入库单]
+        summary: 审核/驳回入库单（通过后生效加库存）
+        operationId: auditInboundOrder
+        description: |
+          #35。
+
+          - `pass = true`：状态 `1 → 2`，**在同一事务内**逐条处理明细：
+            `inv_stock.quantity += quantity`，按移动加权平均公式更新 `avg_cost`
+            （新均价 =（原库存 × 原均价 + 本次数量 × 本次单价）/（原库存 + 本次数量），演示口径 100@18.00 与 100@20.00 → 19.0000），
+            并生成 `inv_transaction`（biz_type = INBOUND，quantity = +q）。
+          - `pass = false`：状态回退 `0 草稿`，`remark` 为驳回意见，**必填**。
+          - 库存不足或单据非待审核态返回 **409**。
+
+          **需要权限**：`inbound:audit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /inbound-orders/{id}/reverse:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 入库单主键。
+          schema:
+            type: string
+          example: '1'
+      post:
+        tags: [采购入库单]
+        summary: 冲销入库单（已完成 → 已冲销，库存回滚）
+        operationId: reverseInboundOrder
+        description: |
+          #36。状态 `2 → 3`，生成反向流水 `inv_transaction`（biz_type = REVERSE，quantity = −q），
+          库存回退到审核前数值。仅 status = 2 可冲销，否则 409。
+
+          **需要权限**：`inbound:reverse`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReverseDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.10 销售出库单 /api/outbound-orders（#37–#44）
+    # 审核扣库存走 §6.3 防超卖 CAS 方案（inv_stock.version 乐观锁）
+    # ==================================================================
+    /outbound-orders:
+      get:
+        tags: [销售出库单]
+        summary: 出库单分页列表
+        operationId: listOutboundOrders
+        description: |
+          #37。列表不含 items 明细；含 `costAmount` 与 `grossProfit`，**仅 ADMIN 返回**，其余角色为 null
+          （D10：前端遇 null 不渲染该列，不得用 0 占位）。
+          `status` 支持逗号分隔多值（§5.1）。
+
+          **需要权限**：`outbound:list`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - name: status
+            in: query
+            required: false
+            description: '单据状态，**支持逗号分隔多值**；0 草稿 / 1 待审核 / 2 已完成 / 3 已冲销。'
+            schema:
+              type: string
+            example: '1'
+          - name: customerId
+            in: query
+            required: false
+            description: 客户 id。
+            schema:
+              type: string
+            example: '1'
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字（单据编号或商品名称模糊）。
+            schema:
+              type: string
+            example: CK2025
+          - $ref: '#/components/parameters/StartDate'
+          - $ref: '#/components/parameters/EndDate'
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（records）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPageOutboundVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      post:
+        tags: [销售出库单]
+        summary: 新建出库单（落库为草稿）
+        operationId: createOutboundOrder
+        description: |
+          #39。单价默认取商品 `salePrice`；明细至少 1 条；数量 > 0、单价 >= 0（D21）。
+
+          **需要权限**：`outbound:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutboundDTO'
+        responses:
+          '200':
+            description: 成功，data 为新建 id。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfId'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /outbound-orders/{id}:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 出库单主键。
+          schema:
+            type: string
+          example: '1'
+      get:
+        tags: [销售出库单]
+        summary: 出库单详情（含明细）
+        operationId: getOutboundOrder
+        description: |
+          #38。返回完整 items 明细（含 unitCost 结存单价快照，仅 ADMIN）。
+
+          **需要权限**：`outbound:list`
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfOutboundVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      put:
+        tags: [销售出库单]
+        summary: 修改出库单（仅草稿）
+        operationId: updateOutboundOrder
+        description: |
+          #40。**仅草稿可改，否则 409**。
+
+          **需要权限**：`outbound:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutboundDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      delete:
+        tags: [销售出库单]
+        summary: 删除出库单（仅草稿，逻辑删除）
+        operationId: deleteOutboundOrder
+        description: |
+          #41。**仅草稿可删，否则 409**。
+
+          **需要权限**：`outbound:edit`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /outbound-orders/{id}/submit:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 出库单主键。
+          schema:
+            type: string
+          example: '1'
+      post:
+        tags: [销售出库单]
+        summary: 提交出库单审核（草稿 → 待审核）
+        operationId: submitOutboundOrder
+        description: |
+          #42。状态 `0 → 1`；非草稿 409。
+
+          **需要权限**：`outbound:edit`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /outbound-orders/{id}/audit:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 出库单主键。
+          schema:
+            type: string
+          example: '1'
+      post:
+        tags: [销售出库单]
+        summary: 审核/驳回出库单（通过后扣库存并结转成本）
+        operationId: auditOutboundOrder
+        description: |
+          #43。
+
+          - `pass = true`：状态 `1 → 2`，**走 §6.3 防超卖 CAS 方案**扣库存（`inv_stock.version` 乐观锁，
+            `UPDATE inv_stock SET quantity = quantity - q WHERE product_id = ? AND quantity >= q AND version = ?`，
+            影响行数为 0 即判定超卖回滚），并生成 `inv_transaction`
+            （biz_type = OUTBOUND，quantity = −q，`unit_cost` 取当时的移动加权平均价，演示口径 19.0000）。
+            **库存不足返回 409，`message` 必须点名具体商品**（例如「商品【A4 复印纸】库存不足，当前可用 15，本次出库 185」）。
+          - `pass = false`：状态回退 `0 草稿`，`remark` 必填。
+
+          **需要权限**：`outbound:audit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /outbound-orders/{id}/reverse:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 出库单主键。
+          schema:
+            type: string
+          example: '1'
+      post:
+        tags: [销售出库单]
+        summary: 冲销出库单（已完成 → 已冲销，库存回滚）
+        operationId: reverseOutboundOrder
+        description: |
+          #44。状态 `2 → 3`，生成反向 `REVERSE` 流水回滚库存。仅 status = 2 可冲销，否则 409。
+
+          **需要权限**：`outbound:reverse`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReverseDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.11 盘点 /api/stocktakes（#45–#51）
+    # 注意：§5.11 的接口编号为 45=列表、46=新建、47=详情（编号顺序与 URL 顺序不同，照抄 §5 未调整）
+    # ==================================================================
+    /stocktakes:
+      get:
+        tags: [盘点]
+        summary: 盘点单分页列表
+        operationId: listStocktakes
+        description: |
+          #45。列表不含 items 明细。`status` 支持逗号分隔多值（§5.1）。
+
+          **需要权限**：`stocktake:list`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - name: status
+            in: query
+            required: false
+            description: '单据状态，**支持逗号分隔多值**；0 草稿 / 1 待审核 / 2 已完成 / 3 已冲销。'
+            schema:
+              type: string
+            example: '0,1'
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字（盘点单编号模糊）。
+            schema:
+              type: string
+            example: PD2025
+          - $ref: '#/components/parameters/StartDate'
+          - $ref: '#/components/parameters/EndDate'
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（records）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPageStocktakeVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      post:
+        tags: [盘点]
+        summary: 新建盘点单（后端生成明细并带出账面数）
+        operationId: createStocktake
+        description: |
+          #46。**后端按商品生成明细行**，自动带出 `bookQuantity` 账面库存快照；明细不可由前端增删。
+          `categoryId` 为空或不传表示全盘。
+
+          **需要权限**：`stocktake:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StocktakeCreateDTO'
+        responses:
+          '200':
+            description: 成功，data 为新建 id。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfId'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /stocktakes/{id}:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 盘点单主键。
+          schema:
+            type: string
+          example: '1'
+      get:
+        tags: [盘点]
+        summary: 盘点单详情（含明细）
+        operationId: getStocktake
+        description: |
+          #47。返回完整明细（含 bookQuantity / quantity 实盘数 / diffQuantity 差异）。
+
+          **需要权限**：`stocktake:list`
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfStocktakeVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      put:
+        tags: [盘点]
+        summary: 保存盘点实盘数（仅草稿）
+        operationId: saveStocktakeResult
+        description: |
+          #48。**仅草稿可保存**，后端计算 `diffQuantity = quantity − bookQuantity`；非草稿返回 **409**。
+
+          **需要权限**：`stocktake:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StocktakeSaveDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      delete:
+        tags: [盘点]
+        summary: 删除盘点单（仅草稿，逻辑删除）
+        operationId: deleteStocktake
+        description: |
+          #49。**仅草稿可删，否则 409**。
+
+          **需要权限**：`stocktake:edit`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /stocktakes/{id}/submit:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 盘点单主键。
+          schema:
+            type: string
+          example: '1'
+      post:
+        tags: [盘点]
+        summary: 提交盘点单审核（草稿 → 待审核）
+        operationId: submitStocktake
+        description: |
+          #50。状态 `0 → 1`；**未填写实盘数的明细返回 409**。
+
+          **需要权限**：`stocktake:edit`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /stocktakes/{id}/audit:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 盘点单主键。
+          schema:
+            type: string
+          example: '1'
+      post:
+        tags: [盘点]
+        summary: 审核/驳回盘点单（通过后校正库存）
+        operationId: auditStocktake
+        description: |
+          #51。
+
+          - `pass = true`：状态 `1 → 2`，对 `diffQuantity ≠ 0` 的明细行生成调整流水
+            （盘盈 `STOCKTAKE_PROFIT` 为正、盘亏 `STOCKTAKE_LOSS` 为负），
+            并把 `inv_stock.quantity` 校正为实盘数。
+          - **`盘亏不得使库存为负`**，出现该冲突返回 **409**。
+          - `pass = false`：状态回退 `0 草稿`，`remark` 必填。
+
+          **需要权限**：`stocktake:audit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.12 库存 /api/inventory（#52–#53）
+    # ==================================================================
+    /inventory/stocks:
+      get:
+        tags: [库存]
+        summary: 实时库存分页列表
+        operationId: listStocks
+        description: |
+          #52。返回每个商品的当前库存、移动加权平均成本（decimal(12,4)）与库存总值。
+          `alertOnly=true` 时仅返回低于下限或高于上限的商品。
+
+          **需要权限**：`inventory:view`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - name: categoryId
+            in: query
+            required: false
+            description: 分类 id。
+            schema:
+              type: string
+            example: '1'
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字（商品名称或编码模糊）。
+            schema:
+              type: string
+            example: A4
+          - $ref: '#/components/parameters/AlertOnly'
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（records）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPageStockVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /inventory/transactions:
+      get:
+        tags: [库存]
+        summary: 库存流水台账分页列表
+        operationId: listTransactions
+        description: |
+          #53。库存台账的唯一真相来源（inv_transaction 只追加不修改）。
+          `bizType` 支持逗号分隔多值（§5.1，如 `bizType=INBOUND,OUTBOUND`）。
+
+          **需要权限**：`transaction:view`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - name: productId
+            in: query
+            required: false
+            description: 商品 id。
+            schema:
+              type: string
+            example: '1'
+          - name: bizType
+            in: query
+            required: false
+            description: '业务类型，**支持逗号分隔多值**（如 `INBOUND,OUTBOUND`）；取值 INBOUND / OUTBOUND / STOCKTAKE_PROFIT / STOCKTAKE_LOSS / REVERSE。'
+            schema:
+              type: string
+            example: INBOUND,OUTBOUND
+          - $ref: '#/components/parameters/StartDate'
+          - $ref: '#/components/parameters/EndDate'
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（records）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPageTransactionVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.13 库存预警 /api/alerts（#54–#56）
+    # ==================================================================
+    /alerts:
+      get:
+        tags: [库存预警]
+        summary: 库存预警记录分页列表
+        operationId: listAlerts
+        description: |
+          #54。记录由 §6.4 定时任务扫描 base_product.min_stock / max_stock 比对 inv_stock 后写入。
+          `status`、`alertType` 支持逗号分隔多值（§5.1，如 `alertType=LOW,HIGH`）。
+
+          **需要权限**：`alert:view`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - name: status
+            in: query
+            required: false
+            description: '处理状态，**支持逗号分隔多值**；0 未处理 / 1 已处理。'
+            schema:
+              type: string
+            example: '0'
+          - name: alertType
+            in: query
+            required: false
+            description: '预警类型，**支持逗号分隔多值**（如 `LOW,HIGH`）；LOW 低于下限 / HIGH 高于上限。'
+            schema:
+              type: string
+            example: LOW,HIGH
+          - name: keyword
+            in: query
+            required: false
+            description: 关键字（商品名称模糊）。
+            schema:
+              type: string
+            example: A4
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（records）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPageAlertVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /alerts/{id}/handle:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 预警记录主键。
+          schema:
+            type: string
+          example: '1'
+      post:
+        tags: [库存预警]
+        summary: 处理预警（未处理 → 已处理）
+        operationId: handleAlert
+        description: |
+          #55。状态 `0 → 1`，写入处理人、处理时间与处理说明；**重复处理返回 409**。
+
+          **需要权限**：`alert:handle`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertHandleDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /alerts/scan:
+      post:
+        tags: [库存预警]
+        summary: 手动触发一次库存预警扫描
+        operationId: scanAlerts
+        description: |
+          #56。立即执行一次 §6.4 定时任务逻辑（扫描 base_product 的 min/max 与 inv_stock 比对后落库）。
+          **答辩现场用它立刻造出预警数据**，无需等待定时触发。
+
+          **需要权限**：`alert:scan`
+        responses:
+          '200':
+            description: 成功，data 为扫描结果（扫描商品数与新增预警数）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfAlertScanVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.14 报表 /api/reports（#57–#60）
+    # 利润类接口仅 ADMIN；非 ADMIN 返回 403
+    # ==================================================================
+    /reports/sales/summary:
+      get:
+        tags: [报表]
+        summary: 销售汇总报表（排名表 + KPI 汇总 summary）
+        operationId: getSalesSummary
+        description: |
+          #57。按 `groupBy` 维度聚合排名表，按 amount 降序；
+          **＋ D20 ② 扩展字段 `summary`**（销售总额 / 订单数 / 销售数量 / 毛利 4 个指标）。
+
+          - **`summary` 必须由后端聚合返回，严禁前端拉取明细后在浏览器里计算**（BR-70-1）：
+            明细是分页返回的，前端只拿得到当前页，累加必然偏小。
+          - **角色口径**：`summary.grossProfit` 仅 ADMIN 返回实际数值，WAREHOUSE / SALES **返回 null**
+            （BR-70-3；不得返回 0 占位，前端遇 null 直接不渲染毛利卡片）。
+            WAREHOUSE 的 `salesAmount` 同样返回 null；SALES 按「仅本人单据」口径聚合。
+          - **金额隐藏的具体落点**：`WAREHOUSE` 角色的 `amount` / `avgPrice` 与 `summary.salesAmount` 返回 `null`
+            （D20 / D45 隐藏金额列）；`summary.grossProfit` 非 ADMIN 返回 `null`（BR-70-3）。
+
+          **需要权限**：`report:sales`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - $ref: '#/components/parameters/StartDate'
+          - $ref: '#/components/parameters/EndDate'
+          - name: groupBy
+            in: query
+            required: false
+            description: '排名表分组维度：PRODUCT 商品 / CATEGORY 分类 / CUSTOMER 客户 / MONTH 月份；默认 PRODUCT。'
+            schema:
+              type: string
+              enum: [PRODUCT, CATEGORY, CUSTOMER, MONTH]
+              default: PRODUCT
+            example: PRODUCT
+        responses:
+          '200':
+            description: 成功，data 为 PageResult + summary 扩展字段。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfSalesSummaryPageVO'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /reports/sales/trend:
+      get:
+        tags: [报表]
+        summary: 销售趋势（按天，缺失日期补 0）
+        operationId: getSalesTrend
+        description: |
+          #58。返回 `[{ date, value }]` 数组，**缺失日期补 0**，供前端折线图直接渲染。
+
+          **需要权限**：`report:sales`
+        parameters:
+          - $ref: '#/components/parameters/StartDate'
+          - $ref: '#/components/parameters/EndDate'
+          - name: type
+            in: query
+            required: false
+            description: '口径：AMOUNT 金额 / QUANTITY 数量。'
+            schema:
+              type: string
+              enum: [AMOUNT, QUANTITY]
+            example: AMOUNT
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfSalesTrendVOList'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /reports/profit/summary:
+      get:
+        tags: [报表]
+        summary: 利润汇总（销售额 / 成本 / 毛利 / 毛利率）
+        operationId: getProfitSummary
+        description: |
+          #59。**仅 ADMIN 可见**，非 ADMIN 返回 **403**。
+
+          口径（答辩标准答案）：`totalSalesAmount = Σ 出库单明细 amount`；
+          `totalCostAmount = Σ(明细 quantity × unit_cost)`，`unit_cost` 为出库审核那一刻取到的
+          `inv_stock.avg_cost` 快照，因此入库价波动不会污染历史利润。
+          演示口径（D24/D25）：销售额 4810.00 / 成本 3515.00 / 毛利 1295.00 / 毛利率 26.92%（字段值 0.2692）。
+
+          **需要权限**：`report:profit`（仅 ADMIN）
+        parameters:
+          - $ref: '#/components/parameters/StartDate'
+          - $ref: '#/components/parameters/EndDate'
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfProfitSummaryVO'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /reports/profit/list:
+      get:
+        tags: [报表]
+        summary: 利润榜单（分页排名表，可选返回毛利趋势 trend）
+        operationId: getProfitList
+        description: |
+          #60。**仅 ADMIN**，非 ADMIN 返回 **403**。
+
+          **＋ D20 ① 扩展参数 `trendGroupBy`**（DAY / MONTH）：**传入时才追加返回 `trend` 字段**；
+          不传时行为与扩展前完全一致（不返回该字段），向后兼容。
+          > ⚠ 参数命名偏离说明（主理人已确认采纳，**勿「修正」回 groupBy**）：
+          > 本接口的 `groupBy` 已被排名表分组维度占用（PRODUCT / MONTH），趋势的**时间粒度**与之**正交**；
+          > 若挤进同一字段，「按商品排名 + 按天看趋势」这个组合将无法表达，且会破坏向后兼容性。
+
+          `trend` 缺失日期补 0，`grossProfitRate` 除零返回 0。
+
+          **需要权限**：`report:profit`（仅 ADMIN）
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - $ref: '#/components/parameters/StartDate'
+          - $ref: '#/components/parameters/EndDate'
+          - name: groupBy
+            in: query
+            required: false
+            description: '排名表分组维度：PRODUCT 商品 / MONTH 月份。'
+            schema:
+              type: string
+              enum: [PRODUCT, MONTH]
+            example: PRODUCT
+          - name: trendGroupBy
+            in: query
+            required: false
+            description: 'D20 ① 新增可选参数，毛利润趋势的时间粒度：DAY / MONTH。**不传则不返回 trend 字段**。'
+            schema:
+              type: string
+              enum: [DAY, MONTH]
+            example: DAY
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（传入 trendGroupBy 时追加 trend）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfProfitPageVO'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    # ==================================================================
+    # 5.15 用户与角色 /api/users、/api/roles、/api/permissions（#61–#69）
+    # ==================================================================
+    /users:
+      get:
+        tags: [用户]
+        summary: 用户分页列表
+        operationId: listUsers
+        description: |
+          #61。**不含 password**（§4.1：明文永不返回前端）。`status` 支持逗号分隔多值（§5.1）。
+
+          **需要权限**：`user:list`
+        parameters:
+          - $ref: '#/components/parameters/PageNum'
+          - $ref: '#/components/parameters/PageSize'
+          - name: username
+            in: query
+            required: false
+            description: 登录账号（模糊）。
+            schema:
+              type: string
+            example: warehouse
+          - name: realName
+            in: query
+            required: false
+            description: 姓名（模糊）。
+            schema:
+              type: string
+            example: 张
+          - name: roleId
+            in: query
+            required: false
+            description: 角色 id。
+            schema:
+              type: string
+            example: '2'
+          - name: status
+            in: query
+            required: false
+            description: '状态，**支持逗号分隔多值**；1 启用 / 0 停用。'
+            schema:
+              type: string
+            example: '1'
+        responses:
+          '200':
+            description: 成功，data 为 PageResult（records）。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPageUserVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      post:
+        tags: [用户]
+        summary: 新增用户
+        operationId: createUser
+        description: |
+          #62。**账号重复返回 409**；密码以 BCrypt 加密存储。
+
+          **需要权限**：`user:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDTO'
+        responses:
+          '200':
+            description: 成功，data 为新建 id。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfId'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /users/{id}:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 用户主键。
+          schema:
+            type: string
+          example: '2'
+      put:
+        tags: [用户]
+        summary: 修改用户
+        operationId: updateUser
+        description: |
+          #63。**password 为空表示不改密码**。
+
+          **需要权限**：`user:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      delete:
+        tags: [用户]
+        summary: 删除用户（逻辑删除）
+        operationId: deleteUser
+        description: |
+          #64。**禁止删除自己与唯一管理员，返回 409**。
+
+          **需要权限**：`user:edit`
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /users/{id}/status:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 用户主键。
+          schema:
+            type: string
+          example: '2'
+      put:
+        tags: [用户]
+        summary: 启用/停用用户
+        operationId: updateUserStatus
+        description: |
+          #65。**停用自己返回 409**。
+
+          **需要权限**：`user:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserStatusDTO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /roles:
+      get:
+        tags: [角色]
+        summary: 角色列表（不分页）
+        operationId: listRoles
+        description: |
+          #66。返回全部角色，供「用户-角色」下拉与「角色-权限」下拉使用。
+
+          **需要权限**：`role:edit`
+        responses:
+          '200':
+            description: 成功，data 为角色数组。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfRoleVOList'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /permissions/tree:
+      get:
+        tags: [角色]
+        summary: 权限树（角色授权勾选的数据源）
+        operationId: listPermissionTree
+        description: |
+          #67。返回完整权限树（目录/菜单/按钮三级），与登录接口下发的 MenuTreeVO 同源同形。
+          注：该路径位于 `/api/permissions` 而非 `/api/roles` 之下，业务归属为「角色」模块。
+
+          **需要权限**：`role:edit`
+        responses:
+          '200':
+            description: 成功，data 为权限树数组。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfPermissionTreeVOList'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+    /roles/{id}/permissions:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 角色主键。
+          schema:
+            type: string
+          example: '1'
+      get:
+        tags: [角色]
+        summary: 查询角色已授权的权限 id 集合
+        operationId: getRolePermissions
+        description: |
+          #68。返回 `{ permissionIds: [String] }`（D47：Long 型 id 序列化为字符串），供前端 el-tree 勾选回填。
+
+          **需要权限**：`role:edit`
+        responses:
+          '200':
+            description: 成功。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultOfRolePermissionIdsVO'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+      put:
+        tags: [角色]
+        summary: 保存角色权限（全量覆盖）
+        operationId: updateRolePermissions
+        description: |
+          #69。**全量覆盖**：先删旧关系再批量插入；**不允许清空 ADMIN 的基础权限**（否则返回 409）。
+
+          **需要权限**：`role:edit`
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RolePermissionIdsVO'
+        responses:
+          '200':
+            description: 成功，data 为 null。
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ResultVoid'
+          '400':
+            $ref: '#/components/responses/BadRequest400'
+          '401':
+            $ref: '#/components/responses/Unauthorized401'
+          '403':
+            $ref: '#/components/responses/Forbidden403'
+          '404':
+            $ref: '#/components/responses/NotFound404'
+          '409':
+            $ref: '#/components/responses/Conflict409'
+          '500':
+            $ref: '#/components/responses/InternalError500'
+
+components:
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        登录后返回的 JWT（tokenType = Bearer，expiresIn = 28800 秒）。
+        除 `POST /api/auth/login` 外的所有接口均需在 Header 携带 `Authorization: Bearer <token>`。
+
+  parameters:
+    PageNum:
+      name: pageNum
+      in: query
+      required: false
+      description: 页码，从 1 开始，默认 1（site-spec §5.1）。
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        default: 1
+      example: 1
+    PageSize:
+      name: pageSize
+      in: query
+      required: false
+      description: 每页条数，默认 10（site-spec §5.1）。
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        default: 10
+      example: 10
+    StartDate:
+      name: startDate
+      in: query
+      required: false
+      description: 起始日期，格式 `yyyy-MM-dd`（§5.1 日期规范），闭区间起点。
+      schema:
+        type: string
+        pattern: '^\d{4}-\d{2}-\d{2}$'
+      example: '2025-06-01'
+    EndDate:
+      name: endDate
+      in: query
+      required: false
+      description: 截止日期，格式 `yyyy-MM-dd`，闭区间终点。
+      schema:
+        type: string
+        pattern: '^\d{4}-\d{2}-\d{2}$'
+      example: '2025-06-30'
+    AlertOnly:
+      name: alertOnly
+      in: query
+      required: false
+      description: '仅返回低于安全库存下限或高于上限的商品（#11 / #52）。不传则不过滤。'
+      schema:
+        type: boolean
+      example: false
+
+  responses:
+    BadRequest400:
+      description: '参数校验失败（code=400）。前端：`ElMessage.error(message)`，message 内含首个错误字段描述。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Result'
+          example:
+            code: 400
+            message: '商品名称不能为空'
+            data: null
+    Unauthorized401:
+      description: '未登录 / Token 过期（code=401）。前端：清空 token → `router.replace(''/login'')`。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Result'
+          example:
+            code: 401
+            message: '登录已过期，请重新登录'
+            data: null
+    Forbidden403:
+      description: '无权限（code=403）。前端：`ElMessage.error(''你没有该操作权限'')`。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Result'
+          example:
+            code: 403
+            message: '你没有该操作权限'
+            data: null
+    NotFound404:
+      description: '资源不存在（code=404）。前端：`ElMessage.error(message)`。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Result'
+          example:
+            code: 404
+            message: '记录不存在'
+            data: null
+    Conflict409:
+      description: '业务冲突（code=409）：库存不足 / 单据状态不允许 / 编码重复 / 存在关联数据不可删。前端：`ElMessage.warning(message)` 直接展示后端 message（必须写成一句人话）。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Result'
+          example:
+            code: 409
+            message: '商品【A4 复印纸】库存不足，当前可用 15，本次出库 185'
+            data: null
+    InternalError500:
+      description: '系统异常（code=500）。前端：`ElMessage.error(''系统繁忙，请稍后再试'')` 并 `console.error`。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Result'
+          example:
+            code: 500
+            message: '系统繁忙，请稍后再试'
+            data: null
+
+  schemas:
+
+    # ------------------------------------------------------------------
+    # 通用包装结构（site-spec §5.1）
+    # ------------------------------------------------------------------
+    Result:
+      type: object
+      description: >
+        统一响应包装的基础结构（site-spec §5.1）。所有接口一律包装，**包括登录**。
+        `data` 的具体类型由各 `ResultOf*` 通过 `allOf` 覆写；无数据时为 `null`。
+      properties:
+        code:
+          type: integer
+          format: int32
+          description: 业务状态码。0 = 成功；其余取 HTTP 语义码 400/401/403/404/409/500。
+          example: 0
+        message:
+          type: string
+          description: 提示信息。409 场景必须写成一句可直接展示给用户的人话。
+          example: 操作成功
+        data:
+          description: 业务数据，类型由各具体包装类型覆写。
+      required:
+        - code
+        - message
+        - data
+
+    ResultVoid:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          description: 无业务数据的响应包装（§5.1：对象为空返回 null）。
+          properties:
+            data:
+              type: object
+              nullable: true
+              description: 固定为 null。§5.1：对象为空返回 null。
+              example: null
+          required:
+            - data
+
+    ResultOfId:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          description: 返回新建记录主键的响应包装。
+          properties:
+            data:
+              type: string
+              description: 新建记录的主键 id（雪花 bigint；D47：**一律以字符串下发**，避免 JS Number 超 2^53 丢精度）。
+              example: '1900000000000000001'
+          required:
+            - data
+
+    PageResult:
+      type: object
+      description: >
+        分页元信息（site-spec §5.1）。**数组字段固定叫 `records`**，对齐 MyBatis-Plus `IPage`，
+        前端 ProTable 只认这一个名字（全库硬约定）。具体 records 元素类型由各 `PageResultOf*` 覆写。
+      properties:
+        total:
+          type: integer
+          format: int64
+          description: |
+            符合条件的总记录数。
+
+            **必须是 JSON 数字，不能是字符串。** D47 强制所有 `Long`/`long` 序列化为字符串，
+            但 `total` 不是 ID、不存在 JS 精度问题，故后端把它定为 `int` 以绕开该序列化器（D55）。
+            若这里下发 `"0"`，前端 `v-if="total"` 会因 `"0"` 在 JS 里是 truthy 而在空列表时照样渲染分页条。
+          example: 128
+        pageNum:
+          type: integer
+          format: int32
+          description: 当前页码。
+          example: 1
+        pageSize:
+          type: integer
+          format: int32
+          description: 每页条数。
+          example: 10
+        pages:
+          type: integer
+          format: int32
+          description: 总页数。
+          example: 13
+      required:
+        - total
+        - pageNum
+        - pageSize
+        - pages
+
+    # ------------------------------------------------------------------
+    # 5.3 认证模块 /api/auth
+    # ------------------------------------------------------------------
+    LoginDTO:
+      type: object
+      description: 登录入参（#1 `POST /api/auth/login`）。
+      properties:
+        username:
+          type: string
+          description: 登录账号（对应 sys_user.username，唯一）。
+          maxLength: 50
+          example: admin
+        password:
+          type: string
+          description: 登录密码明文；后端 BCrypt 比对，明文永不落库、永不返回。
+          maxLength: 100
+          example: admin123
+      required:
+        - username
+        - password
+
+    ChangePasswordDTO:
+      type: object
+      description: 修改本人密码入参（#4 `PUT /api/auth/password`）。旧密码错误返回 409。
+      properties:
+        oldPassword:
+          type: string
+          description: 原密码，必填。
+          example: admin123
+        newPassword:
+          type: string
+          description: 新密码，必填，长度 6-20。
+          minLength: 6
+          maxLength: 20
+          example: Easy@2025
+      required:
+        - oldPassword
+        - newPassword
+
+    MenuTreeVO:
+      type: object
+      description: >
+        前端动态路由菜单树节点（来源 sys_permission，见 site-spec §4.1 第 3 张表）。
+        由 #1 `POST /api/auth/login` 的 `userInfo.menus` 下发；前端**不得硬编码菜单**，必须以该字段为准。
+      properties:
+        id:
+          type: string
+          example: '1'
+        parentId:
+          type: string
+          description: 父级权限 id，0 表示顶级目录。
+          example: '0'
+        permName:
+          type: string
+          description: 权限/菜单名称，如「商品管理」「审核出库单」。
+          example: 商品管理
+        permCode:
+          type: string
+          description: 权限标识，见 site-spec §2.3 与 §5.2。
+          example: 'product:list'
+        permType:
+          type: integer
+          format: int32
+          description: '1 目录 / 2 菜单 / 3 按钮。'
+          enum: [1, 2, 3]
+          example: 2
+        path:
+          type: string
+          nullable: true
+          description: 前端路由路径；按钮类权限为空字符串或 null。
+          example: /product/list
+        icon:
+          type: string
+          nullable: true
+          description: Element Plus 图标名。
+          example: Goods
+        sort:
+          type: integer
+          format: int32
+          description: 同级排序号。
+          example: 10
+        children:
+          type: array
+          description: 子菜单；叶子节点返回 []（§5.1：集合为空返回 []，禁止 null）。
+          items:
+            $ref: '#/components/schemas/MenuTreeVO'
+      required:
+        - id
+        - parentId
+        - permName
+        - permCode
+        - permType
+        - sort
+
+    UserInfoVO:
+      type: object
+      description: >
+        当前登录用户信息。#1 `POST /api/auth/login` 以 `data.userInfo` 返回，
+        #2 `GET /api/auth/userInfo` 直接以 `data` 返回。
+      properties:
+        id:
+          type: string
+          example: '1'
+        username:
+          type: string
+          example: admin
+        realName:
+          type: string
+          example: 系统管理员
+        roleCode:
+          type: string
+          description: '角色码 ADMIN / WAREHOUSE / SALES（sys_role.role_code）。'
+          enum: [ADMIN, WAREHOUSE, SALES]
+          example: ADMIN
+        roleName:
+          type: string
+          description: '角色名称 系统管理员 / 仓管员 / 销售员。'
+          example: 系统管理员
+        permissions:
+          type: array
+          description: 当前角色持有的权限码集合，供前端 `v-permission` 指令做按钮级显隐。
+          items:
+            type: string
+          example: ['dashboard:view', 'product:list', 'outbound:list', 'outbound:audit']
+        menus:
+          type: array
+          description: 动态路由菜单树数据源，见 MenuTreeVO。
+          items:
+            $ref: '#/components/schemas/MenuTreeVO'
+      required:
+        - id
+        - username
+        - realName
+        - roleCode
+        - roleName
+        - permissions
+        - menus
+
+    LoginVO:
+      type: object
+      description: 登录响应 data（#1）。已按 §5.1 包装在 Result 内。
+      properties:
+        token:
+          type: string
+          description: JWT 令牌，前端存入 Pinia + localStorage，每次请求放入 Authorization 头。
+          example: eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjEsImV4cCI6MTc1MDAwMDAwMH0.mock-signature
+        tokenType:
+          type: string
+          description: 固定值 Bearer，拼 Authorization 头时用。
+          example: Bearer
+        expiresIn:
+          type: integer
+          format: int32
+          description: 有效期（秒），固定 28800（8 小时）。
+          example: 28800
+        userInfo:
+          $ref: '#/components/schemas/UserInfoVO'
+      required:
+        - token
+        - tokenType
+        - expiresIn
+        - userInfo
+
+    ResultOfLoginVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/LoginVO'
+          required:
+            - data
+
+    ResultOfUserInfoVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/UserInfoVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.4 工作台 /api/dashboard
+    # ------------------------------------------------------------------
+    DashboardTrendVO:
+      type: object
+      description: 工作台近 7 日销售趋势点（缺失日期补 0）。
+      properties:
+        date:
+          type: string
+          description: '日期，格式 yyyy-MM-dd。'
+          example: '2025-06-15'
+        amount:
+          type: number
+          description: 当日销售金额（元），接口返回数字，前端展示 toFixed(2)。
+          example: 4810.00
+      required:
+        - date
+        - amount
+
+    DashboardTopProductVO:
+      type: object
+      description: 工作台近 30 日热销商品 TOP5。
+      properties:
+        productName:
+          type: string
+          example: A4 复印纸 70g
+        quantity:
+          type: number
+          description: 销售数量。
+          example: 185
+        amount:
+          type: number
+          description: 销售金额（元）。
+          example: 4810.00
+      required:
+        - productName
+        - quantity
+        - amount
+
+    DashboardTodoVO:
+      type: object
+      description: 待办卡片（待我审核的单据 / 待处理的库存预警）。
+      properties:
+        type:
+          type: string
+          description: '待办类型：AUDIT 待审核单据 / ALERT 待处理预警。'
+          enum: [AUDIT, ALERT]
+          example: AUDIT
+        title:
+          type: string
+          example: 待审核出库单
+        count:
+          type: integer
+          format: int32
+          example: 3
+        url:
+          type: string
+          description: 点击后跳转的前端路由。
+          example: /outbound/list
+      required:
+        - type
+        - title
+        - count
+        - url
+
+    DashboardSummaryVO:
+      type: object
+      description: >
+        工作台 KPI 汇总（#5 `GET /api/dashboard/summary`）。
+        注：利润字段（monthProfit）非 ADMIN 时返回 null（对齐全库 D10 利润仅 ADMIN 可见口径）。
+      properties:
+        todaySalesAmount:
+          type: number
+          description: 今日销售金额（元）。
+          example: 4810.00
+        todayOrderCount:
+          type: integer
+          format: int32
+          description: 今日已审核出库单数。
+          example: 3
+        monthSalesAmount:
+          type: number
+          description: 本月销售金额（元）。
+          example: 96200.00
+        monthProfit:
+          type: number
+          nullable: true
+          description: 本月毛利（元）；**非 ADMIN 返回 null**，前端须隐藏该卡片，不得用 0 或破折号占位。
+          example: 1295.00
+        stockTotalAmount:
+          type: number
+          description: 当前库存总值（元）= Σ inv_stock.total_amount。
+          example: 285.00
+        alertPendingCount:
+          type: integer
+          format: int32
+          description: 未处理预警数量（stock_alert_record.status = 0）。
+          example: 2
+        pendingAuditCount:
+          type: integer
+          format: int32
+          description: 待审核单据数量（biz_order.status = 1）。
+          example: 3
+        trend:
+          type: array
+          description: 近 7 日销售趋势。
+          items:
+            $ref: '#/components/schemas/DashboardTrendVO'
+        topProducts:
+          type: array
+          description: 近 30 日热销商品 TOP5。
+          items:
+            $ref: '#/components/schemas/DashboardTopProductVO'
+        todoList:
+          type: array
+          description: 待办事项卡片列表。
+          items:
+            $ref: '#/components/schemas/DashboardTodoVO'
+      required:
+        - todaySalesAmount
+        - todayOrderCount
+        - monthSalesAmount
+        - monthProfit
+        - stockTotalAmount
+        - alertPendingCount
+        - pendingAuditCount
+        - trend
+        - topProducts
+        - todoList
+
+    ResultOfDashboardSummaryVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/DashboardSummaryVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.5 商品分类 /api/categories
+    # ------------------------------------------------------------------
+    CategoryTreeVO:
+      type: object
+      description: 商品分类树节点（两级，来源 base_category，见 site-spec §4.2 第 5 张表）。
+      properties:
+        id:
+          type: string
+          example: '1'
+        parentId:
+          type: string
+          description: 父分类 id，0 表示一级分类；支持两级。
+          example: '0'
+        categoryCode:
+          type: string
+          description: 分类编码（唯一）。
+          example: 'OFFICE'
+        categoryName:
+          type: string
+          example: 办公用品
+        sort:
+          type: integer
+          format: int32
+          example: 1
+        status:
+          type: integer
+          format: int32
+          description: '1 启用 / 0 停用。'
+          enum: [0, 1]
+          example: 1
+        children:
+          type: array
+          description: 二级分类；一级叶子返回 []（§5.1：集合为空返回 []）。
+          items:
+            $ref: '#/components/schemas/CategoryTreeVO'
+      required:
+        - id
+        - parentId
+        - categoryCode
+        - categoryName
+        - sort
+        - status
+        - children
+
+    CategoryOptionVO:
+      type: object
+      description: 分类下拉选项（仅启用项，#7 `GET /api/categories/select`）。
+      properties:
+        id:
+          type: string
+          example: '1'
+        categoryName:
+          type: string
+          example: 办公用品
+      required:
+        - id
+        - categoryName
+
+    CategoryDTO:
+      type: object
+      description: >
+        分类新增/修改入参（#8 POST / #9 PUT）。
+        新增时 parentId 必填（顶级传 0）；修改时若不变动父级可不传 parentId。
+      properties:
+        parentId:
+          type: string
+          description: 父分类 id，顶级传 0。新增必填。
+          example: '0'
+        categoryCode:
+          type: string
+          description: 分类编码，必填；重复返回 409。
+          maxLength: 50
+          example: 'OFFICE'
+        categoryName:
+          type: string
+          description: 分类名称，必填。
+          maxLength: 100
+          example: 办公用品
+        sort:
+          type: integer
+          format: int32
+          description: 同级排序号，数字越小越靠前。
+          example: 1
+        status:
+          type: integer
+          format: int32
+          description: '1 启用 / 0 停用。'
+          enum: [0, 1]
+          example: 1
+        remark:
+          type: string
+          nullable: true
+          maxLength: 255
+          example: null
+      required:
+        - categoryCode
+        - categoryName
+
+    ResultOfCategoryTreeVOList:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/CategoryTreeVO'
+          required:
+            - data
+
+    ResultOfCategoryOptionVOList:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/CategoryOptionVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.6 商品 /api/products
+    # ------------------------------------------------------------------
+    ProductVO:
+      type: object
+      description: >
+        商品视图对象（来源 base_product，见 site-spec §4.2 第 6 张表）。
+        `quantity` 为联 inv_stock 冗余返回的当前可用库存；`alertFlag` 由后端比对 min/max 后下发。
+      properties:
+        id:
+          type: string
+          example: '1'
+        categoryId:
+          type: string
+          example: '1'
+        categoryName:
+          type: string
+          description: 分类名称（联表冗余，列表可直接渲染）。
+          example: 办公用品
+        productCode:
+          type: string
+          description: 商品编码（唯一）；重复返回 409。
+          example: 'P2025001'
+        productName:
+          type: string
+          example: A4 复印纸 70g
+        spec:
+          type: string
+          nullable: true
+          description: 规格型号。
+          example: A4/70g/500张
+        unit:
+          type: string
+          nullable: true
+          description: '单位（个/箱/kg）。'
+          example: 箱
+        purchasePrice:
+          type: number
+          nullable: true
+          description: >
+            参考进货价（元），利润报表成本侧使用。演示口径见 D24/D25。
+            **【D54】对 SALES 角色下发 `null`**（进货价属商业敏感数据，见 site-spec §75 /
+            content-plan §287）：字段仍然存在，只是值为 null，前端据此隐藏该列，
+            不要用「字段不存在」来判断。ADMIN / WAREHOUSE 正常返回数值。
+          example: 19.0000
+        salePrice:
+          type: number
+          description: 参考销售价（元），开单时默认带出。
+          example: 26.00
+        minStock:
+          type: number
+          description: 安全库存下限，低于此值触发低库存预警（LOW）。
+          example: 20
+        maxStock:
+          type: number
+          nullable: true
+          description: 安全库存上限，高于此值触发积压预警（HIGH）；为 0 或空表示不做上限预警。
+          example: 500
+        quantity:
+          type: number
+          nullable: true
+          description: 当前可用库存（联 inv_stock 冗余返回）。
+          example: 15
+        alertFlag:
+          type: string
+          description: '库存预警标记：NORMAL 正常 / LOW 低于下限 / HIGH 高于上限。'
+          enum: [NORMAL, LOW, HIGH]
+          example: LOW
+        status:
+          type: integer
+          format: int32
+          description: '1 在售 / 0 停售；停售商品不可开单。'
+          enum: [0, 1]
+          example: 1
+        # 【D53 补录】barcode / imageUrl 原本只出现在 ProductDTO（建单入参）里，
+        # ProductVO 没有 —— 那是「只收不回传」的数据黑洞：用户建单时填了条码，
+        # 列表与详情都拿不到，第二次编辑保存就把条码洗成空。故在此补齐，与 DTO 对齐。
+        barcode:
+          type: string
+          nullable: true
+          description: 商品条码，可选。
+          example: '6901234567890'
+        imageUrl:
+          type: string
+          nullable: true
+          description: 商品图地址，可选（本期不做上传，只接受外链或已有路径）。
+          example: /upload/product/p2025001.png
+        remark:
+          type: string
+          nullable: true
+          example: null
+        createTime:
+          type: string
+          description: '创建时间，格式 yyyy-MM-dd HH:mm:ss。'
+          example: '2025-06-01 09:12:33'
+      required:
+        - id
+        - categoryId
+        - productCode
+        - productName
+        - purchasePrice
+        - salePrice
+        - minStock
+        - quantity
+        - alertFlag
+        - status
+
+    ProductOptionVO:
+      type: object
+      description: 商品下拉选项（#12 `GET /api/products/select`，限 20 条，用于单据明细快速选择）。
+      properties:
+        id:
+          type: string
+          example: '1'
+        productName:
+          type: string
+          example: A4 复印纸 70g
+        productCode:
+          type: string
+          example: 'P2025001'
+        spec:
+          type: string
+          nullable: true
+          example: A4/70g/500张
+        unit:
+          type: string
+          nullable: true
+          example: 箱
+        salePrice:
+          type: number
+          example: 26.00
+        purchasePrice:
+          type: number
+          example: 19.0000
+        quantity:
+          type: number
+          description: 当前可用库存，开单时用于前端提示是否超卖。
+          example: 15
+      required:
+        - id
+        - productName
+        - productCode
+        - salePrice
+        - purchasePrice
+        - quantity
+
+    ProductDTO:
+      type: object
+      description: >
+        商品新增/修改入参（#14 POST / #15 PUT）。
+        新增时同步在 inv_stock 插入一条 quantity = 0 的库存记录；编码重复返回 409。
+      properties:
+        productCode:
+          type: string
+          description: 商品编码，必填（唯一）。
+          maxLength: 50
+          example: 'P2025001'
+        productName:
+          type: string
+          description: 商品名称，必填。
+          maxLength: 200
+          example: A4 复印纸 70g
+        categoryId:
+          type: string
+          description: 所属分类 id，必填。
+          example: '1'
+        spec:
+          type: string
+          nullable: true
+          maxLength: 100
+          example: A4/70g/500张
+        unit:
+          type: string
+          description: '单位，必填（个/箱/kg）。'
+          maxLength: 20
+          example: 箱
+        purchasePrice:
+          type: number
+          description: 参考进货价，必填，>= 0。
+          minimum: 0
+          example: 19.0000
+        salePrice:
+          type: number
+          description: 参考销售价，必填，>= 0。
+          minimum: 0
+          example: 26.00
+        minStock:
+          type: number
+          description: 安全库存下限，必填，>= 0。
+          minimum: 0
+          example: 20
+        maxStock:
+          type: number
+          nullable: true
+          description: 安全库存上限，可选；> 0 才做上限预警。
+          example: 500
+        barcode:
+          type: string
+          nullable: true
+          maxLength: 50
+          example: '6901234567890'
+        imageUrl:
+          type: string
+          nullable: true
+          maxLength: 255
+          example: /upload/product/p2025001.png
+        status:
+          type: integer
+          format: int32
+          description: '1 在售 / 0 停售。'
+          enum: [0, 1]
+          example: 1
+        remark:
+          type: string
+          nullable: true
+          maxLength: 255
+          example: null
+      required:
+        - productCode
+        - productName
+        - categoryId
+        - unit
+        - purchasePrice
+        - salePrice
+        - minStock
+
+    PageResultOfProductVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/ProductVO'
+          required:
+            - records
+
+    ResultOfPageProductVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PageResultOfProductVO'
+          required:
+            - data
+
+    ResultOfProductOptionVOList:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/ProductOptionVO'
+          required:
+            - data
+
+    ResultOfProductVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/ProductVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.7 供应商 /api/suppliers
+    # ------------------------------------------------------------------
+    SupplierVO:
+      type: object
+      description: 供应商视图对象（来源 base_supplier，见 site-spec §4.2 第 7 张表）。
+      properties:
+        id:
+          type: string
+          example: '1'
+        supplierCode:
+          type: string
+          description: 供应商编码（唯一）；重复返回 409。
+          maxLength: 50
+          example: 'S2025001'
+        supplierName:
+          type: string
+          maxLength: 100
+          example: 成都晨光纸业有限公司
+        contact:
+          type: string
+          nullable: true
+          description: 联系人。
+          example: 张伟
+        phone:
+          type: string
+          nullable: true
+          description: 联系电话。
+          maxLength: 20
+          example: '028-88886666'
+        address:
+          type: string
+          nullable: true
+          example: 成都市高新区天府大道 100 号
+        email:
+          type: string
+          nullable: true
+          example: sales@chenguang-paper.example.com
+        bankAccount:
+          type: string
+          nullable: true
+          description: 银行账号，用于付款备注核对。
+          example: '6222020200111234567'
+        status:
+          type: integer
+          format: int32
+          description: '1 启用 / 0 停用。'
+          enum: [0, 1]
+          example: 1
+        remark:
+          type: string
+          nullable: true
+          example: null
+        createTime:
+          type: string
+          description: '创建时间，格式 yyyy-MM-dd HH:mm:ss。'
+          example: '2025-05-20 10:00:00'
+      required:
+        - id
+        - supplierCode
+        - supplierName
+        - status
+
+    SupplierOptionVO:
+      type: object
+      description: 供应商下拉选项（#18 `GET /api/suppliers/select`）。
+      properties:
+        id:
+          type: string
+          example: '1'
+        supplierName:
+          type: string
+          example: 成都晨光纸业有限公司
+      required:
+        - id
+        - supplierName
+
+    SupplierDTO:
+      type: object
+      description: '供应商新增/修改入参（#20 POST / #21 PUT）。编码重复返回 409。'
+      properties:
+        supplierCode:
+          type: string
+          description: 供应商编码，必填（唯一）。
+          maxLength: 50
+          example: 'S2025001'
+        supplierName:
+          type: string
+          description: 供应商名称，必填。
+          maxLength: 100
+          example: 成都晨光纸业有限公司
+        contact:
+          type: string
+          nullable: true
+          example: 张伟
+        phone:
+          type: string
+          nullable: true
+          maxLength: 20
+          example: '028-88886666'
+        address:
+          type: string
+          nullable: true
+          example: 成都市高新区天府大道 100 号
+        email:
+          type: string
+          nullable: true
+          example: sales@chenguang-paper.example.com
+        bankAccount:
+          type: string
+          nullable: true
+          example: '6222020200111234567'
+        status:
+          type: integer
+          format: int32
+          description: '1 启用 / 0 停用。'
+          enum: [0, 1]
+          example: 1
+        remark:
+          type: string
+          nullable: true
+          example: null
+      required:
+        - supplierCode
+        - supplierName
+
+    PageResultOfSupplierVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/SupplierVO'
+          required:
+            - records
+
+    ResultOfPageSupplierVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PageResultOfSupplierVO'
+          required:
+            - data
+
+    ResultOfSupplierOptionVOList:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/SupplierOptionVO'
+          required:
+            - data
+
+    ResultOfSupplierVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/SupplierVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.8 客户 /api/customers（字段与供应商同构：supplier → customer，多一个 level）
+    # ------------------------------------------------------------------
+    CustomerVO:
+      type: object
+      description: 客户视图对象（来源 base_customer，见 site-spec §4.2 第 8 张表）。
+      properties:
+        id:
+          type: string
+          example: '1'
+        customerCode:
+          type: string
+          description: 客户编码（唯一）；重复返回 409。
+          maxLength: 50
+          example: 'C2025001'
+        customerName:
+          type: string
+          maxLength: 100
+          example: 四川智汇科技有限公司
+        contact:
+          type: string
+          nullable: true
+          example: 李娜
+        phone:
+          type: string
+          nullable: true
+          maxLength: 20
+          example: '13800138000'
+        address:
+          type: string
+          nullable: true
+          example: 成都市武侯区一环路南二段 16 号
+        email:
+          type: string
+          nullable: true
+          example: purchase@zhihui-tech.example.com
+        level:
+          type: integer
+          format: int32
+          nullable: true
+          description: '客户等级 1-5（可选）。'
+          minimum: 1
+          maximum: 5
+          example: 3
+        status:
+          type: integer
+          format: int32
+          description: '1 启用 / 0 停用。'
+          enum: [0, 1]
+          example: 1
+        remark:
+          type: string
+          nullable: true
+          example: null
+        createTime:
+          type: string
+          description: '创建时间，格式 yyyy-MM-dd HH:mm:ss。'
+          example: '2025-05-21 14:30:00'
+      required:
+        - id
+        - customerCode
+        - customerName
+        - status
+
+    CustomerOptionVO:
+      type: object
+      description: 客户下拉选项（#24 `GET /api/customers/select`）。
+      properties:
+        id:
+          type: string
+          example: '1'
+        customerName:
+          type: string
+          example: 四川智汇科技有限公司
+      required:
+        - id
+        - customerName
+
+    CustomerDTO:
+      type: object
+      description: '客户新增/修改入参（#26 POST / #27 PUT）。编码重复返回 409。'
+      properties:
+        customerCode:
+          type: string
+          description: 客户编码，必填（唯一）。
+          maxLength: 50
+          example: 'C2025001'
+        customerName:
+          type: string
+          description: 客户名称，必填。
+          maxLength: 100
+          example: 四川智汇科技有限公司
+        contact:
+          type: string
+          nullable: true
+          example: 李娜
+        phone:
+          type: string
+          nullable: true
+          maxLength: 20
+          example: '13800138000'
+        address:
+          type: string
+          nullable: true
+          example: 成都市武侯区一环路南二段 16 号
+        email:
+          type: string
+          nullable: true
+          example: purchase@zhihui-tech.example.com
+        level:
+          type: integer
+          format: int32
+          nullable: true
+          description: '客户等级 1-5，可选。'
+          minimum: 1
+          maximum: 5
+          example: 3
+        status:
+          type: integer
+          format: int32
+          description: '1 启用 / 0 停用。'
+          enum: [0, 1]
+          example: 1
+        remark:
+          type: string
+          nullable: true
+          example: null
+      required:
+        - customerCode
+        - customerName
+
+    PageResultOfCustomerVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/CustomerVO'
+          required:
+            - records
+
+    ResultOfPageCustomerVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PageResultOfCustomerVO'
+          required:
+            - data
+
+    ResultOfCustomerOptionVOList:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/CustomerOptionVO'
+          required:
+            - data
+
+    ResultOfCustomerVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/CustomerVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.9 采购入库单 /api/inbound-orders
+    # ------------------------------------------------------------------
+    AuditDTO:
+      type: object
+      description: >
+        单据审核入参（#35 / #43 / #51 共用）。
+        `pass = true` 审核通过（1 → 2）；`pass = false` 驳回（1 → 0，**驳回意见 remark 必填**）。
+      properties:
+        pass:
+          type: boolean
+          description: 是否审核通过，必填。
+          example: true
+        remark:
+          type: string
+          nullable: true
+          description: 审核/驳回意见。**pass = false 时必填**。
+          maxLength: 255
+          example: null
+      required:
+        - pass
+
+    ReverseDTO:
+      type: object
+      description: '单据冲销入参（#36 / #44 共用）。已审核（status=2）单据才允许冲销。'
+      properties:
+        reason:
+          type: string
+          description: 冲销原因，必填，原样写入 biz_order.audit_remark。
+          maxLength: 255
+          example: 客户退货，整单作废
+      required:
+        - reason
+
+    InboundItemDTO:
+      type: object
+      description: 入库明细行入参。至少 1 条明细。
+      properties:
+        productId:
+          type: string
+          description: 商品 id，必填。
+          example: '1'
+        quantity:
+          type: number
+          description: '入库数量，必填，**必须 > 0**（§5.1 / D21：数量 > 0）。'
+          exclusiveMinimum: 0
+          example: 100
+        unitPrice:
+          type: number
+          description: '入库单价，必填，**>= 0**（D21 口径：允许 0 元赠品/0 成本样品，不允许负数与空值；提示文案必须写「单价不能为负数」）。'
+          minimum: 0
+          example: 18.00
+        remark:
+          type: string
+          nullable: true
+          description: 行备注。
+          maxLength: 255
+          example: null
+      required:
+        - productId
+        - quantity
+        - unitPrice
+
+    InboundDTO:
+      type: object
+      description: >
+        入库单新增/修改入参（#31 POST / #32 PUT）。
+        保存后状态落库为 **0 草稿**；仅 status = 0 可改，否则返回 409。
+      properties:
+        orderDate:
+          type: string
+          description: '单据日期，必填，格式 yyyy-MM-dd。'
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          example: '2025-06-15'
+        supplierId:
+          type: string
+          description: 供应商 id，必填（biz_order.partner_type 落库为 SUPPLIER）。
+          example: '1'
+        remark:
+          type: string
+          nullable: true
+          description: 整单备注。
+          maxLength: 255
+          example: null
+        discountAmount:
+          type: number
+          description: |
+            整单优惠金额（元）；应付 = 总额 − 优惠。
+
+            **必填（D61）**：`PUT` 是全量替换语义，省略该字段会被当成 0 写库——
+            一张原本优惠 50 元的草稿被「打开→保存」后优惠凭空归零，单不报错。
+            故改为必填：省略即 **400**，逼调用方显式表达意图（不想优惠就传 `0`）。
+          minimum: 0
+          example: 0
+        items:
+          type: array
+          description: 明细行，**至少 1 条**。
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/InboundItemDTO'
+      required:
+        - orderDate
+        - supplierId
+        - discountAmount
+        - items
+
+    InboundItemVO:
+      type: object
+      description: 入库明细行（来源 biz_order_item）。
+      properties:
+        id:
+          type: string
+          example: '101'
+        productId:
+          type: string
+          example: '1'
+        productName:
+          type: string
+          description: 商品名称快照（商品改名不污染历史单据）。
+          example: A4 复印纸 70g
+        spec:
+          type: string
+          nullable: true
+          description: |
+            **规格快照**（不是联表取商品的当前值）。
+
+            `biz_order_item` 有独立的 `spec` 列，保存明细时把商品当时的规格写进去。
+            与 `productName` 同为历史快照，保证同一行里的描述信息**全部来自同一时刻**。
+            若只快照名称、规格却联表取当前值，会出现「名称是旧的、规格是新的」这种自相矛盾的行。
+          example: A4/70g/500张
+        unit:
+          type: string
+          nullable: true
+          description: '**计量单位快照**，理由同 `spec`（独立列 `biz_order_item.unit`）。'
+          example: 箱
+        unitPrice:
+          type: number
+          description: 入库单价（元）。
+          example: 18.00
+        quantity:
+          type: number
+          description: 入库数量。
+          example: 100
+        amount:
+          type: number
+          description: 金额 = unitPrice × quantity。
+          example: 1800.00
+        remark:
+          type: string
+          nullable: true
+          example: null
+      required:
+        - id
+        - productId
+        - productName
+        - unitPrice
+        - quantity
+        - amount
+
+    InboundVO:
+      type: object
+      description: >
+        入库单视图对象（来源 biz_order + biz_order_item，order_type = INBOUND）。
+        `statusLabel` 为 D22 全项目统一状态文案（0 草稿 / 1 待审核 / 2 **已完成** / 3 已冲销），
+        前端**优先渲染该字段**，取不到时才回落本地映射。
+        列表接口（#29）为减体积不含 items，该字段为 null；详情接口（#30）返回完整明细。
+      properties:
+        id:
+          type: string
+          example: '1'
+        orderNo:
+          type: string
+          description: |
+            单据编号，规则 `RK + yyyyMMdd + 6 位流水`。
+
+            **`yyyyMMdd` 是「制单日期」，不是 `orderDate`（业务日期）。** 补录一张上个月的单时，
+            单号带的是今天的日期，而 `orderDate` 是上个月——两者不一致是设计如此，不是 bug。
+            理由：单号是系统流水号，作用是唯一 + 可按序；用制单日能让 `order_no` 的字典序等于制单时序，
+            而用业务日期会让补录的单插进历史序列中间，排障时误导。
+          example: RK20250615000001
+        supplierId:
+          type: string
+          example: '1'
+        supplierName:
+          type: string
+          example: 成都晨光纸业有限公司
+        orderDate:
+          type: string
+          description: '单据日期，格式 yyyy-MM-dd。'
+          example: '2025-06-15'
+        totalQuantity:
+          type: number
+          description: 明细数量合计（冗余字段）。
+          example: 100
+        itemCount:
+          type: integer
+          format: int32
+          description: |
+            明细的商品**种类数**（去重后的 `COUNT(DISTINCT product_id)`），**不是明细行数**。
+
+            为什么需要它：`#29` 列表的 `items` 恒为 null，前端算不出「这张单进了几种货」，
+            而设计稿的记录表里有「商品数」这一列。没有这个字段，前端只有「按行调详情」一条路（N+1 请求），
+            或者干脆删掉这一列（悄悄改设计稿）。按 D20/D26 的先例，**补响应字段不改接口数**，故在此扩展。
+
+            **口径必须与开单页底部「合计 N 种商品」一致**：同一商品分两行不同单价入库（允许的场景）
+            要算 1 种，不是 2 种。两处口径不一致会比没有这个字段更糟。
+          example: 1
+        totalAmount:
+          type: number
+          description: 明细金额合计（冗余字段）。
+          example: 1800.00
+        discountAmount:
+          type: number
+          description: 整单优惠金额。
+          example: 0
+        payableAmount:
+          type: number
+          description: 应付金额 = totalAmount − discountAmount。
+          example: 1800.00
+        status:
+          type: integer
+          format: int32
+          description: '0 草稿 / 1 待审核 / 2 已审核（UI 文案「已完成」）/ 3 已冲销。'
+          enum: [0, 1, 2, 3]
+          example: 2
+        statusLabel:
+          type: string
+          description: 'D22 统一下发的状态文案：草稿 / 待审核 / **已完成** / 已冲销。**不是「已审核」**。'
+          enum: [草稿, 待审核, 已完成, 已冲销]
+          example: 已完成
+        createByName:
+          type: string
+          nullable: true
+          description: 制单人姓名。
+          example: 张仓管
+        createTime:
+          type: string
+          description: '创建时间，格式 yyyy-MM-dd HH:mm:ss。'
+          example: '2025-06-15 09:20:00'
+        auditByName:
+          type: string
+          nullable: true
+          description: 审核人姓名；未审核为 null。
+          example: 李主管
+        auditTime:
+          type: string
+          nullable: true
+          description: '审核时间，格式 yyyy-MM-dd HH:mm:ss；未审核为 null。'
+          example: '2025-06-15 10:05:12'
+        remark:
+          type: string
+          nullable: true
+          example: null
+        items:
+          type: array
+          nullable: true
+          description: 明细行；**列表接口为 null**，仅详情接口返回。
+          items:
+            $ref: '#/components/schemas/InboundItemVO'
+      required:
+        - id
+        - orderNo
+        - supplierId
+        - orderDate
+        - totalQuantity
+        - totalAmount
+        - discountAmount
+        - payableAmount
+        - status
+        - statusLabel
+
+    PageResultOfInboundVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/InboundVO'
+          required:
+            - records
+
+    ResultOfPageInboundVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PageResultOfInboundVO'
+          required:
+            - data
+
+    ResultOfInboundVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/InboundVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.10 销售出库单 /api/outbound-orders
+    # ------------------------------------------------------------------
+    OutboundItemDTO:
+      type: object
+      description: 出库明细行入参。至少 1 条明细。
+      properties:
+        productId:
+          type: string
+          description: 商品 id，必填。
+          example: '1'
+        quantity:
+          type: number
+          description: '出库数量，必填，**必须 > 0**（D21）。'
+          exclusiveMinimum: 0
+          example: 185
+        unitPrice:
+          type: number
+          description: '销售单价，必填，**>= 0**（D21：允许 0 元赠品；不允许负数与空值。校验提示文案必须写「单价不能为负数」，禁止写「单价必须大于 0」——后者会误挡 0 元赠品，BR-33-4）。'
+          minimum: 0
+          example: 26.00
+        remark:
+          type: string
+          nullable: true
+          maxLength: 255
+          example: null
+      required:
+        - productId
+        - quantity
+        - unitPrice
+
+    OutboundDTO:
+      type: object
+      description: >
+        出库单新增/修改入参（#39 POST / #40 PUT）。
+        建档后状态为 **0 草稿**；单价默认可由商品 salePrice 带出；仅草稿可改，否则 409。
+      properties:
+        orderDate:
+          type: string
+          description: '单据日期，必填，格式 yyyy-MM-dd。'
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          example: '2025-06-15'
+        customerId:
+          type: string
+          description: 客户 id，必填（biz_order.partner_type 落库为 CUSTOMER）。
+          example: '1'
+        remark:
+          type: string
+          nullable: true
+          maxLength: 255
+          example: null
+        discountAmount:
+          type: number
+          description: |
+            整单优惠金额（元），**必填（D61）**；应收 = 总额 − 优惠。
+
+            与 `InboundDTO.discountAmount` 同一理由：`PUT` 全量替换，省略即静默归零。
+            不想优惠就显式传 `0`，省略返回 **400**。
+          minimum: 0
+          example: 0
+        items:
+          type: array
+          description: 明细行，**至少 1 条**。
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/OutboundItemDTO'
+      required:
+        - orderDate
+        - customerId
+        - discountAmount
+        - items
+
+    OutboundItemVO:
+      type: object
+      description: >
+        出库明细行。`unitCost` 为出库审核那一刻从 inv_stock.avg_cost 取到的移动加权平均成本快照
+        （decimal(12,4)，决策 D12/D23），因此**入库价波动不会污染历史利润**。
+      properties:
+        id:
+          type: string
+          example: '201'
+        productId:
+          type: string
+          example: '1'
+        productName:
+          type: string
+          example: A4 复印纸 70g
+        spec:
+          type: string
+          nullable: true
+          example: A4/70g/500张
+        unit:
+          type: string
+          nullable: true
+          example: 箱
+        unitPrice:
+          type: number
+          description: 销售单价（元）。演示口径售价 26.00（D24/D25）。
+          example: 26.00
+        quantity:
+          type: number
+          description: 出库数量。演示口径出库 185（D24/D25）。
+          example: 185
+        amount:
+          type: number
+          description: 销售金额 = unitPrice × quantity。演示口径 4810.00。
+          example: 4810.00
+        unitCost:
+          type: number
+          nullable: true
+          description: >
+            结存成本单价快照（decimal(12,4)）。演示口径：入库 100@18.00 与 100@20.00
+            → 移动加权平均 19.0000。**仅 ADMIN 可见**，其余角色返回 null。
+          example: 19.0000
+        remark:
+          type: string
+          nullable: true
+          example: null
+      required:
+        - id
+        - productId
+        - productName
+        - unitPrice
+        - quantity
+        - amount
+
+    OutboundVO:
+      type: object
+      description: >
+        出库单视图对象（来源 biz_order + biz_order_item，order_type = OUTBOUND）。
+        `costAmount` / `grossProfit` / `unitCost` **仅 ADMIN 返回**（D10 利润仅管理员可见），其余角色返回 null；
+        前端遇到 null 时**不渲染**金额/毛利列，不得用 0 或破折号占位。
+        列表接口（#37）为减体积不含 items，该字段为 null；详情接口（#38）返回完整明细。
+      properties:
+        id:
+          type: string
+          example: '1'
+        orderNo:
+          type: string
+          description: '单据编号，规则 CK + yyyyMMdd + 6 位流水。'
+          example: CK20250615000001
+        customerId:
+          type: string
+          example: '1'
+        customerName:
+          type: string
+          example: 四川智汇科技有限公司
+        orderDate:
+          type: string
+          description: '单据日期，格式 yyyy-MM-dd。'
+          example: '2025-06-15'
+        totalQuantity:
+          type: number
+          example: 185
+        itemCount:
+          type: integer
+          format: int32
+          description: |
+            明细的商品**种类数**（去重后的 `COUNT(DISTINCT product_id)`），**不是明细行数**。
+
+            与 `InboundVO.itemCount` 同一口径（D57-4），理由相同：`#37` 列表的 `items` 恒为 null，
+            前端算不出「这张单出了几种货」，而记录表有「商品数」列。同一商品分多行出库要算 1 种。
+          example: 1
+        totalAmount:
+          type: number
+          description: 销售总额（元）。演示口径 4810.00。
+          example: 4810.00
+        discountAmount:
+          type: number
+          example: 0
+        payableAmount:
+          type: number
+          description: 应收金额 = totalAmount − discountAmount。
+          example: 4810.00
+        status:
+          type: integer
+          format: int32
+          description: '0 草稿 / 1 待审核 / 2 已审核（UI 文案「已完成」）/ 3 已冲销。'
+          enum: [0, 1, 2, 3]
+          example: 2
+        statusLabel:
+          type: string
+          description: 'D22 统一下发的状态文案。**status=2 为「已完成」而非「已审核」**。'
+          enum: [草稿, 待审核, 已完成, 已冲销]
+          example: 已完成
+        costAmount:
+          type: number
+          nullable: true
+          description: >
+            出库成本额 = Σ(明细 quantity × unitCost)。演示口径 185 × 19.0000 = 3515.00。
+            **仅 ADMIN 返回**，其余 null。
+          example: 3515.00
+        grossProfit:
+          type: number
+          nullable: true
+          description: '毛利 = payableAmount − costAmount。演示口径 4810.00 − 3515.00 = 1295.00。**仅 ADMIN 返回**，其余 null。'
+          example: 1295.00
+        createByName:
+          type: string
+          nullable: true
+          example: 王销售
+        createTime:
+          type: string
+          example: '2025-06-15 11:02:41'
+        auditByName:
+          type: string
+          nullable: true
+          example: 李主管
+        auditTime:
+          type: string
+          nullable: true
+          example: '2025-06-15 14:22:08'
+        remark:
+          type: string
+          nullable: true
+          example: null
+        items:
+          type: array
+          nullable: true
+          description: 明细行；**列表接口为 null**，仅详情接口返回。
+          items:
+            $ref: '#/components/schemas/OutboundItemVO'
+      required:
+        - id
+        - orderNo
+        - customerId
+        - orderDate
+        - totalQuantity
+        - totalAmount
+        - discountAmount
+        - payableAmount
+        - status
+        - statusLabel
+
+    PageResultOfOutboundVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/OutboundVO'
+          required:
+            - records
+
+    ResultOfPageOutboundVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PageResultOfOutboundVO'
+          required:
+            - data
+
+    ResultOfOutboundVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/OutboundVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.11 盘点 /api/stocktakes
+    # ------------------------------------------------------------------
+    StocktakeCreateDTO:
+      type: object
+      description: >
+        新建盘点单入参（#46 POST）。**后端按商品自动生成明细行**并带出 bookQuantity 账面库存快照，
+        前端不可增删明细行；不传 categoryId 表示全盘。
+      properties:
+        categoryId:
+          type: string
+          nullable: true
+          description: 按分类过滤待盘商品；为空或不传 = 全盘。
+          example: '1'
+        remark:
+          type: string
+          nullable: true
+          maxLength: 255
+          example: 月末全盘
+
+    StocktakeSaveItemDTO:
+      type: object
+      description: 盘点明细行保存入参（#48 PUT）。后端据此计算 diffQuantity = quantity − bookQuantity。
+      properties:
+        id:
+          type: string
+          description: 明细行 id，必填。
+          example: '301'
+        quantity:
+          type: number
+          description: 实盘数，必填，>= 0。
+          minimum: 0
+          example: 198
+        remark:
+          type: string
+          nullable: true
+          maxLength: 255
+          example: 货架 B2 实点
+      required:
+        - id
+        - quantity
+
+    StocktakeSaveDTO:
+      type: object
+      description: 盘点单保存实盘数入参（#48 PUT）。**仅 status = 0 草稿可保存**，否则 409。
+      properties:
+        items:
+          type: array
+          description: 盘点明细行列表。
+          items:
+            $ref: '#/components/schemas/StocktakeSaveItemDTO'
+      required:
+        - items
+
+    StocktakeItemVO:
+      type: object
+      description: 盘点明细行（来源 biz_order_item，order_type = STOCKTAKE）。
+      properties:
+        id:
+          type: string
+          example: '301'
+        productId:
+          type: string
+          example: '1'
+        productName:
+          type: string
+          example: A4 复印纸 70g
+        spec:
+          type: string
+          nullable: true
+          example: A4/70g/500张
+        unit:
+          type: string
+          nullable: true
+          example: 箱
+        unitPrice:
+          type: number
+          description: 单价（取 base_product.purchase_price 参考进货价）。
+          example: 19.0000
+        bookQuantity:
+          type: number
+          description: 账面数（建单时从 inv_stock.quantity 快照）。
+          example: 200
+        quantity:
+          type: number
+          description: 实盘数（用户录入）。
+          example: 198
+        diffQuantity:
+          type: number
+          description: '差异 = quantity − bookQuantity；正为盘盈，负为盘亏。由后端算出。'
+          example: -2
+        remark:
+          type: string
+          nullable: true
+          example: 货架 B2 实点
+      required:
+        - id
+        - productId
+        - productName
+        - unitPrice
+        - bookQuantity
+        - quantity
+        - diffQuantity
+
+    StocktakeVO:
+      type: object
+      description: >
+        盘点单视图对象（来源 biz_order + biz_order_item，order_type = STOCKTAKE）。
+        按 §4.3 字段使用对照表：`totalAmount` 语义为**差异总额（可为负）**，`partnerId` 固定为 0。
+        列表接口（#45）为减体积不含 items，该字段为 null；详情接口（#47）返回完整明细。
+      properties:
+        id:
+          type: string
+          example: '1'
+        categoryId:
+          type: string
+          nullable: true
+          description: 盘点分类；建单时按分类生成明细，详情需回显分类。
+        orderNo:
+          type: string
+          description: '单据编号，规则 PD + yyyyMMdd + 6 位流水。'
+          example: PD20250630000001
+        orderDate:
+          type: string
+          description: '单据日期，格式 yyyy-MM-dd。'
+          example: '2025-06-30'
+        totalQuantity:
+          type: number
+          description: 实盘数量合计。
+          example: 198
+        totalAmount:
+          type: number
+          description: 差异总额（元），**可为负**。
+          example: -38.00
+        status:
+          type: integer
+          format: int32
+          description: '0 草稿 / 1 待审核 / 2 已审核（UI 文案「已完成」）/ 3 已冲销。'
+          enum: [0, 1, 2, 3]
+          example: 1
+        statusLabel:
+          type: string
+          description: 'D22 统一下发的状态文案。**status=2 为「已完成」而非「已审核」**。'
+          enum: [草稿, 待审核, 已完成, 已冲销]
+          example: 待审核
+        createByName:
+          type: string
+          nullable: true
+          example: 张仓管
+        createTime:
+          type: string
+          example: '2025-06-30 17:40:00'
+        auditByName:
+          type: string
+          nullable: true
+          example: null
+        auditTime:
+          type: string
+          nullable: true
+          example: null
+        remark:
+          type: string
+          nullable: true
+          example: 月末全盘
+        items:
+          type: array
+          nullable: true
+          description: 明细行；**列表接口为 null**，仅详情接口返回。
+          items:
+            $ref: '#/components/schemas/StocktakeItemVO'
+      required:
+        - id
+        - orderNo
+        - orderDate
+        - totalQuantity
+        - totalAmount
+        - status
+        - statusLabel
+
+    PageResultOfStocktakeVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/StocktakeVO'
+          required:
+            - records
+
+    ResultOfPageStocktakeVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PageResultOfStocktakeVO'
+          required:
+            - data
+
+    ResultOfStocktakeVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/StocktakeVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.12 库存 /api/inventory
+    # ------------------------------------------------------------------
+    StockVO:
+      type: object
+      description: >
+        实时库存视图对象（来源 inv_stock 联 base_product / base_category）。
+        §5.12 原文即记作 `StockVO`；本文件同时给出别名 `InventoryVO`，两者指向同一结构。
+        `avgCost` 为移动加权平均成本单价（decimal(12,4)，D12）；
+        `totalAmount` = quantity × avgCost（decimal(14,4)，D15，**页面展示 2 位**）。
+      properties:
+        productId:
+          type: string
+          description: 商品 id（inv_stock.product_id 一对一）。
+          example: '1'
+        productCode:
+          type: string
+          example: 'P2025001'
+        productName:
+          type: string
+          example: A4 复印纸 70g
+        spec:
+          type: string
+          nullable: true
+          example: A4/70g/500张
+        unit:
+          type: string
+          nullable: true
+          example: 箱
+        categoryName:
+          type: string
+          nullable: true
+          example: 办公用品
+        quantity:
+          type: number
+          description: 当前可用库存。演示口径：入库 100 + 100 = 200。
+          example: 200
+        avgCost:
+          type: number
+          description: >
+            移动加权平均成本单价（decimal(12,4)）。
+            演示口径（D24/D25）：100@18.00 与 100@20.00 → (100×18 + 100×20) / 200 = **19.0000**。
+          example: 19.0000
+        totalAmount:
+          type: number
+          description: '库存总值 = quantity × avgCost（decimal(14,4) 存储，页面展示保留 2 位）。演示口径 200 × 19.0000 = 3800.0000。'
+          example: 3800.0000
+        minStock:
+          type: number
+          description: 安全库存下限。
+          example: 20
+        maxStock:
+          type: number
+          nullable: true
+          description: 安全库存上限；0/空表示不做上限预警。
+          example: 500
+        alertFlag:
+          type: string
+          description: 'NORMAL 正常 / LOW 低于下限 / HIGH 高于上限。'
+          enum: [NORMAL, LOW, HIGH]
+          example: NORMAL
+      required:
+        - productId
+        - productCode
+        - productName
+        - quantity
+        - avgCost
+        - totalAmount
+        - minStock
+        - alertFlag
+
+    InventoryVO:
+      $ref: '#/components/schemas/StockVO'
+      description: '别名：等价于 StockVO（site-spec §5.12 的原文命名）。便于统一以 InventoryVO 对外称呼。'
+
+    TransactionVO:
+      type: object
+      description: >
+        库存流水视图对象（来源 inv_transaction，**只追加、不修改、不删除**）。
+        `quantity` 为变动量：**入库为正，出库为负**（与会计借贷一致）。
+      properties:
+        id:
+          type: string
+          example: '1001'
+        productName:
+          type: string
+          example: A4 复印纸 70g
+        productId:
+          type: string
+          description: '商品 ID；与 #53 的 `productId` 筛选参数对应。'
+        bizType:
+          type: string
+          description: '业务类型：INBOUND 入库 / OUTBOUND 出库 / STOCKTAKE_PROFIT 盘盈 / STOCKTAKE_LOSS 盘亏 / REVERSE 冲销回滚。'
+          enum: [INBOUND, OUTBOUND, STOCKTAKE_PROFIT, STOCKTAKE_LOSS, REVERSE]
+          example: INBOUND
+        bizOrderNo:
+          type: string
+          description: 关联单据编号快照。
+          example: RK20250615000001
+        quantity:
+          type: number
+          description: '变动量（入库为正 / 出库为负）。演示口径本次入库 +100。'
+          example: 100
+        beforeQuantity:
+          type: number
+          description: 变动前库存。
+          example: 0
+        afterQuantity:
+          type: number
+          description: 变动后库存。
+          example: 100
+        unitCost:
+          type: number
+          description: '本次变动的结存单价（decimal(12,4)，D12/D23）。演示口径入库价 18.0000 / 移动加权均价 19.0000。'
+          example: 18.0000
+        amount:
+          type: number
+          description: |
+            本次变动金额（元）= 本次变动对库存总值的增量（`newTotal − oldTotal`）。
+
+            **存储精度 4 位**（`inv_transaction.amount` 已改 `DECIMAL(14,4)`，与
+            `inv_stock.total_amount` 同源），**页面展示 2 位**。
+            这样 `SUM(inv_transaction.amount) == inv_stock.total_amount` **严格成立**，
+            非整除均价（如 `43/7 = 6.1429`）下也成立；若 amount 只存 2 位，累计会差几分，
+            这条恒等式就变成「演示链路成立、一般情况近似」，无法作为可验证的口径讲。
+          example: 1800.00
+        createByName:
+          type: string
+          nullable: true
+          description: 操作人姓名。
+          example: 李主管
+        createTime:
+          type: string
+          description: '变动时间，格式 yyyy-MM-dd HH:mm:ss。'
+          example: '2025-06-15 10:05:12'
+      required:
+        - id
+        - productId
+        - productName
+        - bizType
+        - bizOrderNo
+        - quantity
+        - beforeQuantity
+        - afterQuantity
+        - unitCost
+        - amount
+
+    PageResultOfStockVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/StockVO'
+          required:
+            - records
+
+    ResultOfPageStockVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PageResultOfStockVO'
+          required:
+            - data
+
+    PageResultOfTransactionVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/TransactionVO'
+          required:
+            - records
+
+    ResultOfPageTransactionVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PageResultOfTransactionVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.13 库存预警 /api/alerts
+    # ------------------------------------------------------------------
+    AlertHandleDTO:
+      type: object
+      description: 预警处理入参（#55）。已处理（status=1）的记录重复处理返回 409。
+      properties:
+        handleRemark:
+          type: string
+          description: 处理说明，必填。
+          maxLength: 255
+          example: 已向供应商下单补货 200 箱，预计 3 天到货
+      required:
+        - handleRemark
+
+    AlertVO:
+      type: object
+      description: >
+        库存预警记录视图对象（来源 stock_alert_record，由 §6.4 定时任务按 base_product.min_stock / max_stock 扫描后落库）。
+      properties:
+        id:
+          type: string
+          example: '1'
+        productId:
+          type: string
+          example: '1'
+        productName:
+          type: string
+          description: 触发时的商品名称快照。
+          example: A4 复印纸 70g
+        alertType:
+          type: string
+          description: 'LOW 低于安全库存下限 / HIGH 超过上限积压。'
+          enum: [LOW, HIGH]
+          example: LOW
+        currentQuantity:
+          type: number
+          description: 触发时的库存量。演示口径：出库 185 后剩 15。
+          example: 15
+        minStock:
+          type: number
+          description: 触发时的下限阈值快照。
+          example: 20
+        maxStock:
+          type: number
+          nullable: true
+          description: 触发时的上限阈值快照。
+          example: 500
+        diffQuantity:
+          type: number
+          description: '缺口量（缺多少 / 超多少）。演示口径 20 − 15 = 5。'
+          example: 5
+        status:
+          type: integer
+          format: int32
+          description: '0 未处理 / 1 已处理。'
+          enum: [0, 1]
+          example: 0
+        createTime:
+          type: string
+          description: '触发时间，格式 yyyy-MM-dd HH:mm:ss。'
+          example: '2025-06-15 14:22:30'
+        handleRemark:
+          type: string
+          nullable: true
+          description: 处理说明；未处理为 null。
+          example: null
+        handleByName:
+          type: string
+          nullable: true
+          description: 处理人姓名；未处理为 null。
+          example: null
+        handleTime:
+          type: string
+          nullable: true
+          description: '处理时间，格式 yyyy-MM-dd HH:mm:ss；未处理为 null。'
+          example: null
+      required:
+        - id
+        - productId
+        - productName
+        - alertType
+        - currentQuantity
+        - minStock
+        - diffQuantity
+        - status
+
+    AlertScanVO:
+      type: object
+      description: >
+        手动触发预警扫描的结果（#56）。执行 §6.4 定时任务逻辑：扫描 base_product 的 min/max 与 inv_stock 比对。
+        **答辩现场用它立刻造出预警数据**。
+      properties:
+        scanned:
+          type: integer
+          format: int32
+          description: 本次扫描涉及的商品数量。
+          example: 12
+        added:
+          type: integer
+          format: int32
+          description: 本次新增的预警记录数量（已存在未处理记录的去重后不重复写入）。
+          example: 2
+      required:
+        - scanned
+        - added
+
+    PageResultOfAlertVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/AlertVO'
+          required:
+            - records
+
+    ResultOfPageAlertVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PageResultOfAlertVO'
+          required:
+            - data
+
+    ResultOfAlertScanVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/AlertScanVO'
+          required:
+            - data
+
+    # ------------------------------------------------------------------
+    # 5.14 报表 /api/reports
+    # ------------------------------------------------------------------
+    SalesSummaryRowVO:
+      type: object
+      description: 销售汇总排名表行（#57 records 元素），按 amount 降序。
+      properties:
+        rank:
+          type: integer
+          format: int32
+          description: 排名序号，从 1 开始。
+          example: 1
+        groupKey:
+          type: string
+          description: '分组维度的名称：商品名 / 分类名 / 客户名 / 月份（yyyy-MM），取决于 groupBy。'
+          example: A4 复印纸 70g
+        quantity:
+          type: number
+          description: 销售数量合计。
+          example: 185
+        amount:
+          type: number
+          description: 销售金额合计（元）。演示口径 4810.00。
+          example: 4810.00
+        orderCount:
+          type: integer
+          format: int32
+          description: 涉及单据数。
+          example: 1
+        avgPrice:
+          type: number
+          description: 均价 = amount / quantity（1 位小数不涉及；除零返回 0）。演示口径 26.00。
+          example: 26.00
+      required:
+        - rank
+        - groupKey
+        - quantity
+        - amount
+        - orderCount
+        - avgPrice
+
+    SalesReportVO:
+      $ref: '#/components/schemas/SalesSummaryRowVO'
+      description: '别名：等价于 SalesSummaryRowVO（销售报表排名表行）。'
+
+    SalesSummaryExtendVO:
+      type: object
+      description: >
+        #57 在 PageResult 之外追加的 KPI 汇总对象（D20 ②）。
+        **由后端聚合返回，严禁前端拉取明细在浏览器里计算**（BR-70-1）：明细是分页返回的，前端只拿得到当前页，累加必然偏小。
+        汇总与明细表**共用同一套筛选参数**（startDate / endDate / groupBy），两处数字必须一致。
+      properties:
+        salesAmount:
+          type: number
+          nullable: true
+          description: '销售总额（元）。WAREHOUSE 按 D10 口径返回 null（隐藏金额列）；SALES 按「仅本人单据」口径聚合。演示口径 4810.00。'
+          example: 4810.00
+        orderCount:
+          type: integer
+          format: int32
+          description: 订单数。
+          example: 1
+        totalQuantity:
+          type: number
+          description: 销售数量合计。
+          example: 185
+        grossProfit:
+          type: number
+          nullable: true
+          description: >
+            毛利（元）。**角色约束（BR-70-3 / AC-3.12.12，必守）**：
+            ADMIN 返回实际数值；WAREHOUSE / SALES **返回 null**（不得返回 0 占位——前端会渲染「毛利 ¥0.00」，同样是泄露）。
+            前端遇 null 时**不渲染毛利卡片**，也不用破折号占位，且不得布局塌陷。
+          example: 1295.00
+      required:
+        - orderCount
+        - totalQuantity
+
+    SalesSummaryPageVO:
+      description: '#57 的 data：分页排名表 + D20 扩展字段 summary。'
+      allOf:
+        - $ref: '#/components/schemas/PageResultOfSalesSummaryRowVO'
+        - type: object
+          properties:
+            summary:
+              $ref: '#/components/schemas/SalesSummaryExtendVO'
+          required:
+            - summary
+
+    ResultOfSalesSummaryPageVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/SalesSummaryPageVO'
+          required:
+            - data
+
+    SalesTrendVO:
+      type: object
+      description: 销售趋势点（#58），按天；缺失日期补 0。
+      properties:
+        date:
+          type: string
+          description: '日期 yyyy-MM-dd；groupBy=MONTH 时为 yyyy-MM（按 §5.14 type 切换 VALUE 语义，本接口仅按天）。'
+          example: '2025-06-15'
+        value:
+          type: number
+          description: 'AMOUNT 时为金额（元），QUANTITY 时为数量。'
+          example: 4810.00
+      required:
+        - date
+        - value
+
+    ResultOfSalesTrendVOList:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/SalesTrendVO'
+          required:
+            - data
+
+    ProfitSummaryVO:
+      type: object
+      description: >
+        利润汇总（#59）。**仅 ADMIN 可见**，非 ADMIN 返回 403。
+        利润口径（答辩标准答案）：`totalSalesAmount = Σ 出库单明细 amount`；
+        `totalCostAmount = Σ(明细 quantity × unit_cost)`，`unit_cost` 为出库审核那一刻从
+        `inv_stock.avg_cost` 取到的快照，因此**入库价波动不会污染历史利润**。
+      properties:
+        totalSalesAmount:
+          type: number
+          description: 销售总额（元）。演示口径 4810.00。
+          example: 4810.00
+        totalCostAmount:
+          type: number
+          description: 出库成本总额（元）。演示口径 185 × 19.0000 = 3515.00。
+          example: 3515.00
+        grossProfit:
+          type: number
+          description: 毛利（元）= 销售额 − 成本额。演示口径 1295.00。
+          example: 1295.00
+        grossProfitRate:
+          type: number
+          description: '毛利率，**取值 0-1**（0.2692 表示 26.92%），前端展示时 ×100 并保留 2 位小数。'
+          minimum: 0
+          maximum: 1
+          example: 0.2692
+        orderCount:
+          type: integer
+          format: int32
+          description: 出库单数量。
+          example: 1
+        productCount:
+          type: integer
+          format: int32
+          description: 涉及商品种类数。
+          example: 1
+      required:
+        - totalSalesAmount
+        - totalCostAmount
+        - grossProfit
+        - grossProfitRate
+        - orderCount
+        - productCount
+
+    ResultOfProfitSummaryVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/ProfitSummaryVO'
+          required:
+            - data
+
+    ProfitRowVO:
+      type: object
+      description: 利润榜单行（#60 records 元素）。
+      properties:
+        rank:
+          type: integer
+          format: int32
+          example: 1
+        groupKey:
+          type: string
+          description: 'PRODUCT 时为商品名，MONTH 时为月份 yyyy-MM。'
+          example: A4 复印纸 70g
+        quantity:
+          type: number
+          description: 销售数量。
+          example: 185
+        salesAmount:
+          type: number
+          description: 销售金额（元）。演示口径 4810.00。
+          example: 4810.00
+        costAmount:
+          type: number
+          description: 成本金额（元）。演示口径 3515.00。
+          example: 3515.00
+        grossProfit:
+          type: number
+          description: 毛利（元）。演示口径 1295.00。
+          example: 1295.00
+        grossProfitRate:
+          type: number
+          description: '毛利率，取值 0-1；除零返回 0。演示口径 0.2692（26.92%）。'
+          minimum: 0
+          maximum: 1
+          example: 0.2692
+      required:
+        - rank
+        - groupKey
+        - quantity
+        - salesAmount
+        - costAmount
+        - grossProfit
+        - grossProfitRate
+
+    ProfitReportVO:
+      $ref: '#/components/schemas/ProfitRowVO'
+      description: '别名：等价于 ProfitRowVO（利润榜单行）。'
+
+    ProfitTrendVO:
+      type: object
+      description: 毛利趋势点（#60 D20 ① 扩展），按天或按月聚合；缺失日期补 0，除零时 grossProfitRate 返回 0。
+      properties:
+        date:
+          type: string
+          description: 'trendGroupBy=DAY 时 yyyy-MM-dd；=MONTH 时 yyyy-MM。'
+          example: '2025-06-15'
+        grossProfit:
+          type: number
+          description: 毛利（元）。演示口径 1295.00。
+          example: 1295.00
+        grossProfitRate:
+          type: number
+          description: '毛利率，取值 0-1。演示口径 0.2692（26.92%）。'
+          minimum: 0
+          maximum: 1
+          example: 0.2692
+      required:
+        - date
+        - grossProfit
+        - grossProfitRate
+
+    ProfitPageVO:
+      description: >
+        #60 的 data：分页利润榜单 + D20 ① 扩展字段 trend。
+        **trend 仅在传入 trendGroupBy 时返回**，不传时行为与扩展前完全一致（不返回该字段），向后兼容。
+      allOf:
+        - $ref: '#/components/schemas/PageResultOfProfitRowVO'
+        - type: object
+          properties:
+            trend:
+              type: array
+              nullable: true
+              description: 毛利趋势；**仅当传入 trendGroupBy 时返回**，否则为 null / 不出现。
+              items:
+                $ref: '#/components/schemas/ProfitTrendVO'
+
+    ResultOfProfitPageVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/ProfitPageVO'
+          required:
+            - data
+
+    PageResultOfSalesSummaryRowVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/SalesSummaryRowVO'
+          required:
+            - records
+
+    PageResultOfProfitRowVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/ProfitRowVO'
+          required:
+            - records
+
+    # ------------------------------------------------------------------
+    # 5.15 用户与角色 /api/users、/api/roles
+    # ------------------------------------------------------------------
+    UserVO:
+      type: object
+      description: >
+        用户视图对象（来源 sys_user 联 sys_role）。**不含 password**（§4.1：明文永不返回前端）。
+      properties:
+        id:
+          type: string
+          example: '1'
+        username:
+          type: string
+          description: 登录账号，唯一。
+          example: admin
+        realName:
+          type: string
+          example: 系统管理员
+        phone:
+          type: string
+          nullable: true
+          example: '13800138000'
+        email:
+          type: string
+          nullable: true
+          example: admin@easystock.example.com
+        roleId:
+          type: string
+          description: 角色 id（单一角色）。
+          example: '1'
+        roleName:
+          type: string
+          nullable: true
+          example: 系统管理员
+        status:
+          type: integer
+          format: int32
+          description: '1 启用 / 0 停用。'
+          enum: [0, 1]
+          example: 1
+        lastLoginTime:
+          type: string
+          nullable: true
+          description: '最近登录时间，格式 yyyy-MM-dd HH:mm:ss；从未登录为 null。'
+          example: '2025-06-15 08:55:10'
+        createTime:
+          type: string
+          description: '创建时间，格式 yyyy-MM-dd HH:mm:ss。'
+          example: '2025-05-01 09:00:00'
+      required:
+        - id
+        - username
+        - realName
+        - roleId
+        - status
+
+    UserDTO:
+      type: object
+      description: >
+        用户新增/修改入参（#62 POST / #63 PUT）。
+        新增时账号重复返回 409，密码以 BCrypt 加密存储；修改时 **password 为空表示不改密码**。
+      properties:
+        username:
+          type: string
+          description: 登录账号，必填，长度 4-20。
+          minLength: 4
+          maxLength: 20
+          example: warehouse01
+        password:
+          type: string
+          nullable: true
+          description: '登录密码，新增必填（6-20 位）；修改时留空表示不修改密码。'
+          minLength: 6
+          maxLength: 20
+          example: Wh@2025pwd
+        realName:
+          type: string
+          description: 姓名，必填。
+          maxLength: 50
+          example: 张仓管
+        phone:
+          type: string
+          nullable: true
+          maxLength: 20
+          example: '13800138001'
+        email:
+          type: string
+          nullable: true
+          maxLength: 100
+          example: warehouse01@easystock.example.com
+        roleId:
+          type: string
+          description: 角色 id，必填。
+          example: '2'
+        status:
+          type: integer
+          format: int32
+          description: '1 启用 / 0 停用。'
+          enum: [0, 1]
+          example: 1
+      required:
+        - username
+        - realName
+        - roleId
+
+    UserStatusDTO:
+      type: object
+      description: 启停用户入参（#65）。停用自己返回 409。
+      properties:
+        status:
+          type: integer
+          format: int32
+          description: '1 启用 / 0 停用。'
+          enum: [0, 1]
+          example: 0
+      required:
+        - status
+
+    PageResultOfUserVO:
+      allOf:
+        - $ref: '#/components/schemas/PageResult'
+        - type: object
+          properties:
+            records:
+              type: array
+              description: '§5.1 硬约定：分页数组字段固定叫 records。'
+              items:
+                $ref: '#/components/schemas/UserVO'
+          required:
+            - records
+
+    ResultOfPageUserVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PageResultOfUserVO'
+          required:
+            - data
+
+    RoleVO:
+      type: object
+      description: 角色视图对象（来源 sys_role）。
+      properties:
+        id:
+          type: string
+          example: '1'
+        roleCode:
+          type: string
+          description: '角色码（唯一），后端代码判断依据：ADMIN / WAREHOUSE / SALES。'
+          enum: [ADMIN, WAREHOUSE, SALES]
+          example: ADMIN
+        roleName:
+          type: string
+          description: '系统管理员 / 仓管员 / 销售员。'
+          example: 系统管理员
+        description:
+          type: string
+          nullable: true
+          example: 拥有全部权限，可审核单据、查看利润报表
+        status:
+          type: integer
+          format: int32
+          description: '1 启用 / 0 停用。'
+          enum: [0, 1]
+          example: 1
+        createTime:
+          type: string
+          description: '创建时间，格式 yyyy-MM-dd HH:mm:ss。'
+          example: '2025-05-01 09:00:00'
+      required:
+        - id
+        - roleCode
+        - roleName
+        - status
+
+    PermissionTreeVO:
+      type: object
+      description: >
+        权限树节点（#67 `GET /api/permissions/tree`，来源 sys_permission，见 site-spec §4.1 第 3 张表）。
+        结构与登录接口下发的 MenuTreeVO 同源同形。
+      properties:
+        id:
+          type: string
+          example: '10'
+        parentId:
+          type: string
+          description: 父级，0 为顶级菜单。
+          example: '0'
+        permName:
+          type: string
+          example: 审核出库单
+        permCode:
+          type: string
+          description: 权限标识，见 §5.2。
+          example: 'outbound:audit'
+        permType:
+          type: integer
+          format: int32
+          description: '1 目录 / 2 菜单 / 3 按钮。'
+          enum: [1, 2, 3]
+          example: 3
+        path:
+          type: string
+          nullable: true
+          description: 前端路由，按钮类为空。
+          example: null
+        icon:
+          type: string
+          nullable: true
+          description: Element Plus 图标名。
+          example: ShoppingCart
+        sort:
+          type: integer
+          format: int32
+          example: 30
+        children:
+          type: array
+          description: 子节点；叶子返回 []（§5.1：集合为空返回 []）。
+          items:
+            $ref: '#/components/schemas/PermissionTreeVO'
+      required:
+        - id
+        - parentId
+        - permName
+        - permCode
+        - permType
+        - sort
+        - children
+
+    RolePermissionIdsVO:
+      type: object
+      description: '角色已授权的权限 id 集合（#68 / #69）。'
+      properties:
+        permissionIds:
+          type: array
+          description: 权限 id 列表；无授权返回 []。
+          items:
+            type: string
+          example: ['1', '2', '10', '11', '12']
+      required:
+        - permissionIds
+
+    ResultOfRoleVOList:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/RoleVO'
+          required:
+            - data
+
+    ResultOfPermissionTreeVOList:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/PermissionTreeVO'
+          required:
+            - data
+
+    ResultOfRolePermissionIdsVO:
+      allOf:
+        - $ref: '#/components/schemas/Result'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/RolePermissionIdsVO'
+          required:
+            - data
+
+    # （schemas 结束）

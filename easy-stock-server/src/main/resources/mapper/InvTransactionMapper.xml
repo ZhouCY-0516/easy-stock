@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  #53 库存流水台账查询（只读；本文件没有任何 UPDATE / DELETE）。
+  按 create_time 倒序、id 倒序：同一秒写入多条流水时顺序也必须稳定。
+-->
+<mapper namespace="com.easystock.mapper.InvTransactionMapper">
+
+    <select id="selectTransactionPage" resultType="com.easystock.domain.vo.TransactionVO">
+        SELECT t.id,
+               t.product_id,
+               p.product_name,
+               t.biz_type,
+               t.biz_order_no,
+               t.quantity,
+               t.before_quantity,
+               t.after_quantity,
+               t.unit_cost,
+               t.amount,
+               u.real_name AS create_by_name,
+               t.create_time
+          FROM inv_transaction t
+          LEFT JOIN base_product p ON p.id = t.product_id
+          LEFT JOIN sys_user u ON u.id = t.create_by
+         <where>
+             <if test="productId != null">
+                 AND t.product_id = #{productId}
+             </if>
+             <if test="bizTypes != null and bizTypes.size() > 0">
+                 AND t.biz_type IN
+                 <foreach collection="bizTypes" item="bt" open="(" separator="," close=")">
+                     #{bt}
+                 </foreach>
+             </if>
+             <if test="startTime != null">
+                 AND t.create_time &gt;= #{startTime}
+             </if>
+             <if test="endTime != null">
+                 AND t.create_time &lt;= #{endTime}
+             </if>
+         </where>
+         ORDER BY t.create_time DESC, t.id DESC
+    </select>
+
+</mapper>

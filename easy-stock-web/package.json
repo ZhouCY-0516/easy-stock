@@ -1,0 +1,37 @@
+{
+  "name": "easy-stock-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "存易通 EasyStock · 小微企业进销存管理系统（前端工程）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "type-check": "vue-tsc --noEmit",
+    "type-check:mock": "vue-tsc --noEmit -p tsconfig.mock.json"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.1",
+    "axios": "^1.6.8",
+    "echarts": "^5.5.0",
+    "element-plus": "^2.7.0",
+    "pinia": "^2.1.7",
+    "vue": "^3.4.21",
+    "vue-router": "^4.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.7",
+    "@vitejs/plugin-vue": "^5.0.4",
+    "sass": "^1.77.2",
+    "typescript": "^5.4.5",
+    "unplugin-auto-import": "^21.1.0",
+    "unplugin-vue-components": "^32.1.0",
+    "vite": "^5.2.11",
+    "vite-plugin-mock": "^2.9.8",
+    "vue-tsc": "^2.0.16"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

@@ -1,0 +1,346 @@
+/* ==========================================================================
+ * src/styles/index.scss
+ * --------------------------------------------------------------------------
+ * 全局样式入口（reset + 字体族 + 页面底色 + 工具类 + 焦点态 + 细滚动条）。
+ *
+ * 【硬规则】本文件**不含任何十六进制色值**，一律 var(--es-*)；
+ * 色值唯一真源是 `styles/tokens.css`（design-spec §1.6 / §1.7）。
+ * 【T-C1 后已无「EP 全量 css」这一步】
+ *   不再 `import 'element-plus/dist/index.css'`：组件样式改由 `vite.config.ts` 的
+ *   `elementPlusOnDemandResolver` **随组件按需注入**。
+ *   本文件仍在 `tokens.css` 之后引入（main.ts 里的顺序不变），但**覆盖 EP 自带变量
+ *   靠的是选择器特异性而不是加载顺序** —— `tokens.css` 里的 `html:root`（0,0,1,1）
+ *   恒定压过 EP 的 `:root`（0,0,1,0），谁先谁后都不影响结果。
+ *
+ * 骨架阶段先落地 §4.1 的三层底色与卡片规格，组件级样式随业务页补。
+ * ========================================================================== */
+
+/* --------------------------------------------------------------------------
+ * 1. Reset
+ * -------------------------------------------------------------------------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--es-font-sans);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--es-gray-600);
+  /* 三层底色的第一层：内容区浅灰蓝（design-spec §1.1「清爽」） */
+  background: var(--es-page-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure {
+  margin: 0;
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+a {
+  color: var(--es-primary-text);
+  text-decoration: none;
+
+  &:hover {
+    color: var(--es-primary-hover);
+  }
+}
+
+img {
+  max-width: 100%;
+}
+
+button {
+  font-family: inherit;
+}
+
+/* --------------------------------------------------------------------------
+ * 2. 焦点态（§9 无障碍硬项：焦点环必须全程可见）
+ * -------------------------------------------------------------------------- */
+:focus-visible {
+  outline: 2px solid var(--es-primary);
+  outline-offset: 2px;
+  border-radius: var(--es-radius-xs);
+}
+
+/* --------------------------------------------------------------------------
+ * 3. 细滚动条（内容区独立滚动，顶栏与侧边栏永不滚动）
+ * -------------------------------------------------------------------------- */
+.es-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--es-gray-200) transparent;
+
+  &::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: var(--es-gray-200);
+    border-radius: var(--es-radius-pill);
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 4. 卡片（14px 圆角 / 1px 描边 / 微投影 / 16px 内距）
+ *    §13.2 自检 #10：卡片 overflow: hidden，内部表格不自画边框与圆角
+ * -------------------------------------------------------------------------- */
+.es-card {
+  background: var(--es-card-bg);
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius-card);
+  box-shadow: var(--es-shadow-card);
+  padding: var(--es-card-pad);
+  overflow: hidden;
+}
+
+/* 卡片内次级区块（第三层底色） */
+.es-card__sub {
+  background: var(--es-gray-25);
+  border-radius: var(--es-radius-md);
+  padding: var(--es-space-3);
+}
+
+.es-card__title {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--es-gray-700);
+}
+
+/* --------------------------------------------------------------------------
+ * 5. 数字：等宽数字，金额/数量列必须带（§13.2 自检 #9）
+ *    Windows 上 tabular-nums 效果依赖本机字体，兜底靠「固定列宽 + 右对齐」
+ * -------------------------------------------------------------------------- */
+.es-num {
+  font-family: var(--es-font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  font-weight: 600;
+  text-align: right;
+}
+
+/* --------------------------------------------------------------------------
+ * 6. 布局骨架（BasicLayout 复用；≤1279px 时内边距降到 16px）
+ * -------------------------------------------------------------------------- */
+.es-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--es-topbar-h);
+  z-index: 1000;
+  background: var(--es-gray-0);
+  border-bottom: 1px solid var(--es-border);
+}
+
+/*
+ * 顶栏全宽压在顶部（design-spec §4.1 表格数值：内容区 padding-top:56px 正是为避让它）；
+ * 侧栏从顶栏下沿（56px）起，到视口底部。
+ */
+.es-sidebar {
+  position: fixed;
+  top: var(--es-topbar-h);
+  bottom: 0;
+  left: 0;
+  width: var(--es-sidebar-w);
+  z-index: 1001;
+  background: var(--es-gray-0);
+  border-right: 1px solid var(--es-border);
+  transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+
+  &.is-collapse {
+    width: var(--es-sidebar-w-collapse);
+  }
+}
+
+/*
+ * 内容区：用 margin-left 让位给固定侧栏（不是 padding-left —— 背景色要铺满剩余区域），
+ * padding-top 56px 避让全宽顶栏。折叠时 margin-left 跟随过渡，与侧栏宽度同步。
+ */
+.es-content {
+  min-height: 100vh;
+  margin-left: var(--es-sidebar-w);
+  padding-top: var(--es-topbar-h);
+  background: var(--es-page-bg);
+  transition: margin-left 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+
+  &.is-collapse {
+    margin-left: var(--es-sidebar-w-collapse);
+  }
+}
+
+.es-content__inner {
+  padding: var(--es-space-4) var(--es-content-pad-x) var(--es-space-6);
+}
+
+/* 平板 / 窄屏：左右内边距降到 16px（design-spec §4.1） */
+@media (max-width: 1279px) {
+  .es-content__inner {
+    padding: var(--es-space-4) var(--es-space-4) var(--es-space-6);
+  }
+}
+
+/*
+ * 手机：侧栏改为抽屉（BasicLayout 里用 el-drawer 承接），
+ * 内容区不再为它留位置，保证不出现横向滚动条。顶栏仍全宽。
+ */
+@media (max-width: 767px) {
+  .es-content,
+  .es-content.is-collapse {
+    margin-left: 0;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 7. 尊重「减少动效」偏好
+ * -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 8. 状态 / 标签徽标（全局唯一真源）
+ *    原先这段几何在 5 个业务页的 <style scoped> 里各复制一份，改一处漏四处。
+ *    【2026-12-07 修复】固定 height:24px 却没写 white-space:nowrap，而
+ *    Element Plus 的 .el-table .cell 是 white-space:normal：列宽被挤压时
+ *    中文逐字换行，两行 18px 行高（36px）顶穿 24px 容器 → 文字跑出绿框。
+ *    加 nowrap + flex:none 后，标签永不换行、也不被父级 flex 压缩。
+ *    各页 <style scoped> 里的同名规则已删除，模板 class 直接命中这里的全局类。
+ * -------------------------------------------------------------------------- */
+.status-tag,
+.alert-tag,
+.role-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--es-space-1);
+  height: 24px;
+  padding: 0 var(--es-space-2);
+  border-radius: var(--es-radius-xs);
+  border: 1px solid transparent;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+}
+
+.status-tag__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.status-tag--on {
+  background: var(--es-success-bg);
+  border-color: var(--es-success-border);
+  color: var(--es-success-text);
+}
+
+.status-tag--on .status-tag__dot {
+  background: var(--es-success);
+}
+
+.status-tag--off {
+  background: var(--es-gray-50);
+  border-color: var(--es-gray-200);
+  color: var(--es-gray-500);
+}
+
+.status-tag--off .status-tag__dot {
+  background: var(--es-gray-300);
+}
+
+/* 商品预警标签（P03 商品管理） */
+.alert-tag--low {
+  background: var(--es-danger-bg);
+  border-color: var(--es-danger);
+  color: var(--es-danger-text);
+}
+
+.alert-tag--high {
+  background: var(--es-accent-orange-bg);
+  border-color: var(--es-accent-orange);
+  color: var(--es-accent-orange-text);
+}
+
+.alert-tag--normal {
+  background: var(--es-gray-50);
+  border-color: var(--es-gray-200);
+  color: var(--es-gray-500);
+}
+
+/* 角色标签（P17 用户管理） */
+.role-tag--admin {
+  background: var(--es-accent-purple-bg);
+  border-color: var(--es-accent-purple);
+  color: var(--es-accent-purple-text);
+}
+
+.role-tag--warehouse {
+  background: var(--es-accent-cyan-bg);
+  border-color: var(--es-accent-cyan);
+  color: var(--es-accent-cyan-text);
+}
+
+.role-tag--sales {
+  background: var(--es-accent-orange-bg);
+  border-color: var(--es-accent-orange);
+  color: var(--es-accent-orange-text);
+}
+
+.role-tag--none {
+  background: var(--es-gray-50);
+  border-color: var(--es-gray-200);
+  color: var(--es-gray-500);
+}
+
+/* 客户等级标签（P06 客户管理）：同几何，配色独立，故不并入上面的共享选择器 */
+.level-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--es-space-2);
+  border-radius: var(--es-radius-xs);
+  border: 1px solid var(--es-primary-border);
+  background: var(--es-primary-bg);
+  color: var(--es-primary-text);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+}

@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  base_product 的联表查询（README §七：联表聚合写 XML）。
+
+  三条铁律：
+  1. 手写 SQL 必须自己带 del_flag = 0 —— MP 的逻辑删除只作用于 BaseMapper 内置方法。
+  2. 全部用 #{} 占位符，禁止 ${} 拼接（架构 §7.6 禁止项）。
+  3. 库存一律 COALESCE(s.quantity, 0)：inv_stock 在建档时才有行，
+     没有记录就当作 0（契约要求「无记录时为 0，不是 null」），
+     不能用 IFNULL 之外的 nullable 语义 —— 前端要靠 0 判断是否超卖。
+-->
+<mapper namespace="com.easystock.mapper.BaseProductMapper">
+
+    <!--
+      预警判据「唯一事实源」。列表过滤（alertOnly）与下发标记（alertFlag）
+      都 include 这一段，保证「过滤出来的行 alertFlag 一定不是 NORMAL」是结构上成立的，
+      而不是两处各写一遍、靠人肉保持同步。
+
+      判据（与契约 ProductVO.alertFlag 的 enum 一致）：
+        min_stock > 0 且 quantity < min_stock        → LOW
+        max_stock > 0 且 quantity > max_stock        → HIGH
+        其余                                          → NORMAL
+      LOW 优先于 HIGH：上下限配置交叉时先报缺货，缺货比积压更急。
+    -->
+    <sql id="AlertExpr">
+        CASE
+            WHEN p.min_stock &gt; 0 AND COALESCE(s.quantity, 0) &lt; p.min_stock THEN 'LOW'
+            WHEN p.max_stock &gt; 0 AND COALESCE(s.quantity, 0) &gt; p.max_stock THEN 'HIGH'
+            ELSE 'NORMAL'
+        END
+    </sql>
+
+    <!-- 商品列表/详情共用的列（含联表冗余字段） -->
+    <sql id="ProductColumns">
+        p.id,
+        p.category_id,
+        p.product_code,
+        p.product_name,
+        p.spec,
+        p.unit,
+        p.barcode,
+        p.image_url,
+        p.purchase_price,
+        p.sale_price,
+        p.min_stock,
+        p.max_stock,
+        p.status,
+        p.remark,
+        p.create_time,
+        c.category_name AS category_name,
+        COALESCE(s.quantity, 0) AS quantity,
+        (<include refid="AlertExpr"/>) AS alert_flag
+    </sql>
+
+    <sql id="ProductJoins">
+        FROM base_product p
+        LEFT JOIN base_category c ON c.id = p.category_id AND c.del_flag = 0
+        LEFT JOIN inv_stock s ON s.product_id = p.id
+    </sql>
+
+    <!-- #11 商品分页列表 -->
+    <select id="selectProductPage" resultType="com.easystock.domain.vo.ProductVO">
+        SELECT <include refid="ProductColumns"/>
+        <include refid="ProductJoins"/>
+        <where>
+            p.del_flag = 0
+            <if test="categoryId != null">
+                AND p.category_id = #{categoryId}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (p.product_name LIKE CONCAT('%', #{keyword}, '%')
+                  OR p.product_code LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="statuses != null and statuses.size() > 0">
+                AND p.status IN
+                <foreach collection="statuses" item="st" open="(" separator="," close=")">
+                    #{st}
+                </foreach>
+            </if>
+            <if test="alertOnly != null and alertOnly">
+                <!-- 与 alertFlag 同源：同一个 AlertExpr 撒在 WHERE 里。
+                     必须在 SQL 层过滤 —— 内存里过滤分页后的 10 条会让 total 与实返条数对不上。 -->
+                AND (<include refid="AlertExpr"/>) != 'NORMAL'
+            </if>
+        </where>
+        ORDER BY p.id ASC
+    </select>
+
+    <!-- #13 商品详情 -->
+    <select id="selectProductVOById" resultType="com.easystock.domain.vo.ProductVO">
+        SELECT <include refid="ProductColumns"/>
+        <include refid="ProductJoins"/>
+        WHERE p.del_flag = 0 AND p.id = #{id}
+    </select>
+
+    <!-- #12 商品下拉选项：仅「在售」、限 20 条 -->
+    <select id="selectProductOptions" resultType="com.easystock.domain.vo.ProductOptionVO">
+        SELECT p.id,
+               p.product_name,
+               p.product_code,
+               p.spec,
+               p.unit,
+               p.sale_price,
+               p.purchase_price,
+               COALESCE(s.quantity, 0) AS quantity
+        <include refid="ProductJoins"/>
+        <where>
+            p.del_flag = 0
+            AND p.status = 1
+            <if test="keyword != null and keyword != ''">
+                AND (p.product_name LIKE CONCAT('%', #{keyword}, '%')
+                  OR p.product_code LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+        </where>
+        ORDER BY p.id ASC
+        LIMIT 20
+    </select>
+
+</mapper>

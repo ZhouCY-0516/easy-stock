@@ -1,0 +1,6 @@
+占位目录：后续按模块补 MyBatis 的 *Mapper.xml（报表聚合与联表手写 SQL 集中在这里）。
+
+约定（docs/architecture-design.md §2.1 数据访问层）：
+1. 禁止在 XML 里用 ${} 拼接参数，一律 #{} 预编译（防 SQL 注入，§7.6）。
+2. 禁止 SELECT *，字段显式列出。
+3. biz_order_item 无 del_flag（决策 D11），任何 SQL 都不得对该表加 AND del_flag = 0 过滤。

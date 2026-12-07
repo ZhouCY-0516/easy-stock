@@ -1,0 +1,160 @@
+/* ==========================================================================
+ * src/styles/tokens.css
+ * --------------------------------------------------------------------------
+ * 【色值唯一真源】design-spec §1.6 全文 + §1.7 Element Plus 变量覆盖。
+ *
+ * 全局自检（frontend-design §13.3）：
+ *   rg '#[0-9A-Fa-f]{6}' src --glob '!styles/tokens.css' --glob '!theme/palette.ts'
+ * 必须 0 命中 —— 也就是**除了本文件（以及给 JS 读色值的 theme/palette.ts）之外，
+ * 任何 .vue / .scss 里都不允许出现十六进制色值**，一律 var(--es-*)。
+ *
+ * 【T-C1 · 选择器为什么是 `html:root` 而不是 `:root`】
+ *   切 Element Plus 按需引入后，EP 自带的 `:root { --el-* }`（来自
+ *   `element-plus/es/components/base/style/css`）是**随组件动态注入**的，
+ *   它在产物 CSS 里的位置不再由 main.ts 的 import 顺序决定，可能排到本文件**之后**。
+ *   同为 `:root`（特异性 0,0,1,0）时后写者胜出，我们的覆盖就会被 EP 自带值反压。
+ *   提权为 `html:root`（特异性 0,0,1,1）之后**与加载顺序无关**，恒定胜出。
+ *   ⚠ 不要改回 `:root`，也不要删改本块里的任何变量/色值。
+ * ========================================================================== */
+
+html:root {
+  /* ---- 主色 ---- */
+  --es-primary: #2563EB;
+  --es-primary-hover: #1D4ED8;
+  --es-primary-active: #1E40AF;
+  --es-primary-disabled: #A9C6FB;
+  --es-primary-bg: #EAF1FF;
+  --es-primary-border: #A9C6FB;
+  --es-primary-text: #175CD3;
+
+  /* ---- 辅助色（实心 / 浅底 / 深色文字 三件套，禁止白字压实心底） ---- */
+  --es-accent-green: #12B76A;
+  --es-accent-green-bg: #E7F6EF;
+  --es-accent-green-text: #067647;
+  --es-accent-orange: #F79009;
+  --es-accent-orange-bg: #FDF3E7;
+  --es-accent-orange-text: #B54708;
+  --es-accent-purple: #7A5AF8;
+  --es-accent-purple-bg: #F4F0FF;
+  --es-accent-purple-text: #5B21B6;
+  --es-accent-cyan: #06AED4;
+  --es-accent-cyan-bg: #E5F7FB;
+  --es-accent-cyan-text: #0B7285;
+  --es-accent-magenta: #EE46BC;
+  --es-accent-magenta-bg: #FDF0FB;
+  --es-accent-magenta-text: #C11574;
+
+  /* ---- 语义色 ---- */
+  --es-success: #12B76A;  --es-success-text: #067647;  --es-success-bg: #E7F6EF;  --es-success-border: #9AE6B4;
+  --es-warning: #F79009;  --es-warning-text: #B54708;  --es-warning-bg: #FDF3E7;  --es-warning-border: #F9C77D;
+  --es-danger:  #F04438;  --es-danger-text:  #B42318;  --es-danger-bg:  #FEE4E2;  --es-danger-border:  #FCA5A0;
+  --es-info:    #2563EB;  --es-info-text:    #175CD3;  --es-info-bg:    #EAF1FF;  --es-info-border:    #A9C6FB;
+
+  /* ---- 中性色阶 ---- */
+  --es-gray-0:   #FFFFFF;
+  --es-gray-25:  #F9FAFB;
+  --es-gray-50:  #F2F4F7;
+  --es-gray-100: #E4E7EC;
+  --es-gray-200: #D0D5DD;
+  --es-gray-300: #98A2B3;
+  --es-gray-400: #667085;
+  --es-gray-500: #475467;
+  --es-gray-600: #344054;
+  --es-gray-700: #1D2939;
+  --es-gray-900: #101828;
+
+  /* ---- 功能色 ---- */
+  --es-page-bg: #F5F7FA;
+  --es-card-bg: #FFFFFF;
+  --es-border: #E4E7EC;
+  --es-border-strong: #D0D5DD;
+  --es-mask: rgba(16, 24, 40, 0.45);
+
+  /* ---- 圆角 ---- */
+  --es-radius-card: 14px;
+  --es-radius-md: 10px;
+  --es-radius-sm: 8px;
+  --es-radius-xs: 6px;
+  --es-radius-pill: 999px;
+
+  /* ---- 阴影 ---- */
+  --es-shadow-card: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --es-shadow-card-hover: 0 4px 12px rgba(16, 24, 40, 0.10);
+  --es-shadow-pop: 0 8px 24px rgba(16, 24, 40, 0.12);
+  --es-shadow-modal: 0 20px 48px rgba(16, 24, 40, 0.18);
+
+  /* ---- 间距 ---- */
+  --es-space-1: 4px;  --es-space-2: 8px;  --es-space-3: 12px;
+  --es-space-4: 16px; --es-space-5: 20px; --es-space-6: 24px;
+  --es-space-8: 32px; --es-space-10: 40px;
+
+  /* ---- 布局尺寸 ---- */
+  --es-topbar-h: 56px;
+  --es-sidebar-w: 240px;
+  --es-sidebar-w-collapse: 64px;
+  --es-content-pad-x: 24px;
+  --es-card-pad: 16px;
+
+  /* ---- 字体 ---- */
+  --es-font-sans: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Source Han Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --es-font-num: "Inter", "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+
+  /* ======================================================================
+   * 1.7 Element Plus 变量覆盖（写在同一个 :root 内）
+   * EP 的 light-3/5/7/8/9 与 dark-2 必须全给，否则 hover/active/禁用态会漏色
+   * ====================================================================== */
+  --el-color-primary: #2563EB;
+  --el-color-primary-light-3: #6E9BF7;
+  --el-color-primary-light-5: #A9C6FB;
+  --el-color-primary-light-7: #CBDDFD;
+  --el-color-primary-light-8: #DCE8FE;
+  --el-color-primary-light-9: #EAF1FF;
+  --el-color-primary-dark-2: #1D4ED8;
+
+  --el-color-success: #12B76A;
+  --el-color-success-light-3: #5CD39D;
+  --el-color-success-light-5: #9AE6B4;
+  --el-color-success-light-8: #D8F5E6;
+  --el-color-success-light-9: #E7F6EF;
+  --el-color-success-dark-2: #0E9658;
+
+  --el-color-warning: #F79009;
+  --el-color-warning-light-3: #FAB257;
+  --el-color-warning-light-5: #F9C77D;
+  --el-color-warning-light-8: #FDE7CB;
+  --el-color-warning-light-9: #FDF3E7;
+  --el-color-warning-dark-2: #C4700A;
+
+  --el-color-danger: #F04438;
+  --el-color-danger-light-3: #F97066;
+  --el-color-danger-light-5: #FCA5A0;
+  --el-color-danger-light-8: #FDD3CF;
+  --el-color-danger-light-9: #FEE4E2;
+  --el-color-danger-dark-2: #C4291C;
+
+  --el-color-error: #F04438;
+  --el-color-error-light-3: #F97066;
+  --el-color-error-light-5: #FCA5A0;
+  --el-color-error-light-8: #FDD3CF;
+  --el-color-error-light-9: #FEE4E2;
+  --el-color-error-dark-2: #C4291C;
+
+  --el-color-info: #667085;
+  --el-color-info-light-3: #98A2B3;
+  --el-color-info-light-5: #D0D5DD;
+  --el-color-info-light-8: #E4E7EC;
+  --el-color-info-light-9: #F2F4F7;
+  --el-color-info-dark-2: #475467;
+
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-font-family: var(--es-font-sans);
+  --el-text-color-primary: #344054;
+  --el-text-color-regular: #475467;
+  --el-text-color-secondary: #667085;
+  --el-text-color-placeholder: #98A2B3;
+  --el-border-color: #E4E7EC;
+  --el-border-color-light: #E4E7EC;
+  --el-border-color-lighter: #E4E7EC;
+  --el-fill-color-blank: #FFFFFF;
+}

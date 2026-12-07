@@ -1,0 +1,25 @@
+{
+  /* ---------------------------------------------------------------------------
+   * tsconfig.mock.json
+   * --------------------------------------------------------------------------
+   * 单独覆盖 `mock/` 的类型检查配置，**不参与生产构建**。
+   *
+   * 【为什么单独拆一个】主理人裁定（T-B2 验收）：
+   *   ① `mock/` 是 dev 期假数据、由另一位成员维护，让它阻塞 `npm run build` 不合理；
+   *   ② D43 要求生产产物不含 mock —— 让生产构建依赖 dev 数据的类型正确性，方向是反的。
+   *
+   * 用法：`npm run type-check:mock`（= `vue-tsc --noEmit -p tsconfig.mock.json`）。
+   * 想查 mock 与契约是否一起演进时跑它即可，CI 里它失败**不应该**挡住 `npm run build`。
+   *
+   * `references` 显式置空：`extends` 不继承父级的 references，
+   * 但写死空数组可以避免任何工具把 tsconfig.node.json 的 composite 约束带进来。
+   * --------------------------------------------------------------------------- */
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["vite/client", "node"]
+  },
+  "include": ["mock/**/*.ts"],
+  "exclude": ["node_modules", "dist"],
+  "references": []
+}

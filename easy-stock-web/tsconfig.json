@@ -1,0 +1,40 @@
+{
+  /* ---------------------------------------------------------------------------
+   * tsconfig.json
+   * 应用侧 TS 配置，**只覆盖 src/**。
+   *
+   * 【主理人裁定】`mock/` **不进本文件的 include**，理由两条：
+   *   ① mock 是 dev 期假数据且由另一位成员维护，让它阻塞 `npm run build` 不合理；
+   *   ② D43 要求生产产物不含 mock —— 让生产构建依赖 dev 数据的类型正确性，方向是反的。
+   * mock 的类型检查改由 `tsconfig.mock.json` + `npm run type-check:mock` 单独跑，
+   * 可查但不挡构建。
+   *
+   * `paths` 的 `@/*` 必须与 vite.config.ts 的 alias 保持一致。
+   * --------------------------------------------------------------------------- */
+  "compilerOptions": {
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true,
+    "jsx": "preserve",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": false,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue"],
+  "exclude": ["node_modules", "dist"],
+  "references": [{ "path": "./tsconfig.node.json" }]
+}

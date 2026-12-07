@@ -1,0 +1,45 @@
+#####################################################################
+# 存易通 EasyStock · 后端工程 .gitignore
+# 关键：application-local.yml 存放本机数据库口令，严禁入库。
+#####################################################################
+
+# ---- 本地私密配置（数据库口令写在这里，不入库）----
+src/main/resources/application-local.yml
+src/main/resources/application-local.yaml
+src/main/resources/application-local.properties
+application-local.yml
+
+# ---- Maven ----
+target/
+!.mvn/wrapper/maven-wrapper.jar
+.mvn/timing.properties
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+dependency-reduced-pom.xml
+
+# ---- 构建产物 ----
+*.jar
+*.war
+*.log
+logs/
+uploads/
+
+# ---- IDE ----
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+.factorypath
+bin/
+
+# ---- 系统垃圾文件 ----
+.DS_Store
+Thumbs.db
+desktop.ini

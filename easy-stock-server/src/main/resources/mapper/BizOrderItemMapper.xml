@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  单据明细的查询（#30 详情）。
+
+  约定：
+  1. biz_order_item 本身没有 del_flag（D11：明细随主单走），主单已过滤，这里不必再加。
+  2. spec / unit 从**明细行本身**读（D57 已加列做快照），不再联 base_product：
+     联当前值会让「商品名是旧的、规格是新的」同处一行，比少两个字段更难解释。
+     早期没有快照的行这两列会是 NULL —— 如实下发 null，不用商品当前值去"补"。
+  3. 排序用 sort ASC, id ASC：明细顺序要稳定可复现（编辑时整体替换会重排 id）。
+-->
+<mapper namespace="com.easystock.mapper.BizOrderItemMapper">
+
+    <select id="selectItemVOsByOrderId" resultType="com.easystock.domain.vo.InboundItemVO">
+        SELECT i.id,
+               i.product_id,
+               i.product_name,
+               i.spec,
+               i.unit,
+               i.unit_price,
+               i.quantity,
+               i.amount,
+               i.remark
+          FROM biz_order_item i
+         WHERE i.order_id = #{orderId}
+         ORDER BY i.sort ASC, i.id ASC
+    </select>
+
+    <!--
+      #38 出库明细：比入库多一列 unit_cost（结存均价快照，D58）。
+      未过账的行这列是 0.0000（列 NOT NULL DEFAULT 0）—— Service 会把非 ADMIN 的值置 null，
+      ADMIN 下钻到「待审核」的单据会看到 0.0000，属正常的「尚未产生成本」。
+      同样不联 base_product：名称/规格/单位三件套都从明细行本身读（D57）。
+    -->
+    <select id="selectOutboundItemVOsByOrderId" resultType="com.easystock.domain.vo.OutboundItemVO">
+        SELECT i.id,
+               i.product_id,
+               i.product_name,
+               i.spec,
+               i.unit,
+               i.unit_price,
+               i.quantity,
+               i.amount,
+               i.unit_cost,
+               i.remark
+          FROM biz_order_item i
+         WHERE i.order_id = #{orderId}
+         ORDER BY i.sort ASC, i.id ASC
+    </select>
+
+    <!--
+      #47 盘点明细：账面数 / 实盘数 / 差异都从明细行读（D57 快照口径）。
+      同商品分两行的情况按 sort, id 稳定排序，与建单插入顺序一致。
+    -->
+    <select id="selectStocktakeItemVOsByOrderId" resultType="com.easystock.domain.vo.StocktakeItemVO">
+        SELECT i.id,
+               i.product_id,
+               i.product_name,
+               i.spec,
+               i.unit,
+               i.unit_price,
+               i.book_quantity,
+               i.quantity,
+               i.diff_quantity,
+               i.amount,
+               i.remark
+          FROM biz_order_item i
+         WHERE i.order_id = #{orderId}
+         ORDER BY i.sort ASC, i.id ASC
+    </select>
+
+</mapper>

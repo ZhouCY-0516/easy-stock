@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!-- #54 预警记录分页列表：缺口量 diffQuantity 直接取自触发时快照，不在前端重算。 -->
+<mapper namespace="com.easystock.mapper.StockAlertRecordMapper">
+
+    <select id="selectAlertPage" resultType="com.easystock.domain.vo.AlertVO">
+        SELECT a.id,
+               a.product_id,
+               a.product_name,
+               a.alert_type,
+               a.current_quantity,
+               a.min_stock,
+               a.max_stock,
+               a.diff_quantity,
+               a.status,
+               a.create_time,
+               a.handle_remark,
+               u.real_name AS handle_by_name,
+               a.handle_time
+          FROM stock_alert_record a
+          LEFT JOIN sys_user u ON u.id = a.handle_by
+         <where>
+             <if test="statuses != null and statuses.size() > 0">
+                 AND a.status IN
+                 <foreach collection="statuses" item="st" open="(" separator="," close=")">
+                     #{st}
+                 </foreach>
+             </if>
+             <if test="alertTypes != null and alertTypes.size() > 0">
+                 AND a.alert_type IN
+                 <foreach collection="alertTypes" item="at" open="(" separator="," close=")">
+                     #{at}
+                 </foreach>
+             </if>
+             <if test="keyword != null and keyword != ''">
+                 AND a.product_name LIKE CONCAT('%', #{keyword}, '%')
+             </if>
+         </where>
+         ORDER BY a.create_time DESC, a.id DESC
+    </select>
+
+</mapper>

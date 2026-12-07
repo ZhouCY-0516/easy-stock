@@ -1,0 +1,29 @@
+{
+  /* ---------------------------------------------------------------------------
+   * tsconfig.node.json
+   * 只给 `vite.config.ts` / `tsconfig.node.json` 这类 Node 侧文件用（它需要 node:url 等类型）。
+   * 单独拆一个文件，避免把 Node 的 `process` 类型污染进 src/ 的浏览器环境。
+   * --------------------------------------------------------------------------- */
+  "compilerOptions": {
+    "composite": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "strict": true,
+    "skipLibCheck": true,
+    /* 【为什么不能写 noEmit】
+     * 本文件被 tsconfig.json 的 `references` 引用，而被引用工程**不允许禁用输出**
+     * （否则 vue-tsc 报 TS6310: Referenced project may not disable emit）。
+     * 但 vite.config.ts 只是配置文件，我们并不需要它的 JS 产物 ——
+     * 所以改用 emitDeclarationOnly，只把 .d.ts 和构建信息吐到 node_modules/.tmp 下，
+     * 既满足 composite 的“必须产出”约束，又不污染工程目录。 */
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "./node_modules/.tmp/tsconfig.node",
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
+    "allowSyntheticDefaultImports": true
+  },
+  "include": ["vite.config.ts"]
+}

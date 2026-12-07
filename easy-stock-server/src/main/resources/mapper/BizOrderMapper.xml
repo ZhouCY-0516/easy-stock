@@ -1,0 +1,257 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  入库单列表 / 详情的联表查询（README §七：联表聚合写 XML）。
+
+  四条铁律：
+  1. 手写 SQL 必须自己带 del_flag = 0 —— MP 的逻辑删除只作用于 BaseMapper 内置方法。
+  2. 全部 #{} 占位符，禁止 ${} 拼接（架构 §7.6）。
+  3. ORDER BY 必须写死且带 id 作第二排序键：
+     order_date 是业务日期（补录前天的单要排在「前天」那一段，不能跑到列表最顶上）；
+     同一天多张单时，只按 order_date 排 MySQL 不保证稳定顺序，
+     分页会出现「同一条记录第 1、2 页都出现」或「某条消失」。
+  4. 供应商名/用户名的 JOIN 不带 del_flag 过滤：
+     供应商被停用或删除后，历史单据仍要能显示它的名字，否则列表出现空白供应商。
+-->
+<mapper namespace="com.easystock.mapper.BizOrderMapper">
+
+    <sql id="InboundColumns">
+        o.id,
+        o.order_no,
+        o.partner_id      AS supplier_id,
+        o.order_date,
+        o.total_quantity,
+        o.total_amount,
+        o.discount_amount,
+        o.payable_amount,
+        o.status,
+        o.remark,
+        o.create_time,
+        o.audit_time,
+        o.audit_by,
+        o.create_by,
+        s.supplier_name   AS supplier_name,
+        cu.real_name      AS create_by_name,
+        au.real_name      AS audit_by_name,
+        COALESCE(ic.item_count, 0) AS item_count
+    </sql>
+
+    <!--
+      商品种类数（去重）的聚合子查询。
+
+      为什么用 LEFT JOIN 子查询而不是相关子查询：
+        (SELECT COUNT(DISTINCT product_id) FROM biz_order_item WHERE order_id = o.id)
+      语义完全等价，但分页时每一行都要跑一次；子查询按 order_id 分组后与主表 1:1 关联，
+      只算一次。10 行数据看不出差别，但"一开始就对"比"以后优化"便宜。
+
+      为什么不能写成 INNER JOIN：本期入库单必有明细，但历史异常单据（如冲销后明细被清理）
+      若没有明细行，INNER JOIN 会让这些单据从列表里【静默消失】；
+      LEFT JOIN + COALESCE(...,0) 最坏只是显示 0 种，不会整行不见。
+    -->
+    <sql id="ItemCountJoin">
+        LEFT JOIN (
+            SELECT order_id, COUNT(DISTINCT product_id) AS item_count
+              FROM biz_order_item
+             GROUP BY order_id
+        ) ic ON ic.order_id = o.id
+    </sql>
+
+    <sql id="InboundJoins">
+        FROM biz_order o
+        LEFT JOIN base_supplier s ON s.id = o.partner_id
+        LEFT JOIN sys_user cu ON cu.id = o.create_by
+        LEFT JOIN sys_user au ON au.id = o.audit_by
+        <include refid="ItemCountJoin"/>
+    </sql>
+
+    <!-- #29 入库单分页列表（不含明细，items 恒 null） -->
+    <select id="selectInboundPage" resultType="com.easystock.domain.vo.InboundVO">
+        SELECT <include refid="InboundColumns"/>
+        <include refid="InboundJoins"/>
+        <where>
+            o.order_type = 'INBOUND'
+            AND o.del_flag = 0
+            <if test="statuses != null and statuses.size() > 0">
+                AND o.status IN
+                <foreach collection="statuses" item="st" open="(" separator="," close=")">
+                    #{st}
+                </foreach>
+            </if>
+            <if test="supplierId != null">
+                AND o.partner_id = #{supplierId}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (o.order_no LIKE CONCAT('%', #{keyword}, '%')
+                  OR EXISTS (SELECT 1 FROM biz_order_item i
+                              WHERE i.order_id = o.id
+                                AND i.product_name LIKE CONCAT('%', #{keyword}, '%')))
+            </if>
+            <if test="startDate != null">
+                AND o.order_date &gt;= #{startDate}
+            </if>
+            <if test="endDate != null">
+                AND o.order_date &lt;= #{endDate}
+            </if>
+        </where>
+        ORDER BY o.order_date DESC, o.id DESC
+    </select>
+
+    <!-- #30 入库单单头（明细由 BizOrderItemMapper 另查） -->
+    <select id="selectInboundVOById" resultType="com.easystock.domain.vo.InboundVO">
+        SELECT <include refid="InboundColumns"/>
+        <include refid="InboundJoins"/>
+        WHERE o.order_type = 'INBOUND'
+          AND o.del_flag = 0
+          AND o.id = #{id}
+    </select>
+
+    <!--
+      ==================== 销售出库（M4：#37 / #38） ====================
+
+      与入库共用 biz_order / biz_order_item / ItemCountJoin，差别只有三处：
+      1. partner 是客户（base_customer）而不是供应商；
+      2. 多两个成本口径列 cost_amount / gross_profit（D58）；
+      3. 过滤条件 order_type = 'OUTBOUND'。
+      共用 ItemCountJoin 是故意的：itemCount 的口径必须与入库逐字一致，
+      各写一份子查询，迟早有一边把 DISTINCT 漏掉。
+    -->
+
+    <sql id="OutboundColumns">
+        o.id,
+        o.order_no,
+        o.partner_id      AS customer_id,
+        o.order_date,
+        o.total_quantity,
+        o.total_amount,
+        o.discount_amount,
+        o.payable_amount,
+        o.cost_amount,
+        o.gross_profit,
+        o.status,
+        o.remark,
+        o.create_time,
+        o.audit_time,
+        o.audit_by,
+        o.create_by,
+        c.customer_name   AS customer_name,
+        cu.real_name      AS create_by_name,
+        au.real_name      AS audit_by_name,
+        COALESCE(ic.item_count, 0) AS item_count
+    </sql>
+
+    <!-- 客户表不带 del_flag 过滤：客户被删除后，历史出库单仍要显示它的名字 -->
+    <sql id="OutboundJoins">
+        FROM biz_order o
+        LEFT JOIN base_customer c ON c.id = o.partner_id
+        LEFT JOIN sys_user cu ON cu.id = o.create_by
+        LEFT JOIN sys_user au ON au.id = o.audit_by
+        <include refid="ItemCountJoin"/>
+    </sql>
+
+    <!-- #37 出库单分页列表（不含明细，items 恒 null）。排序键与入库完全一致 -->
+    <select id="selectOutboundPage" resultType="com.easystock.domain.vo.OutboundVO">
+        SELECT <include refid="OutboundColumns"/>
+        <include refid="OutboundJoins"/>
+        <where>
+            o.order_type = 'OUTBOUND'
+            AND o.del_flag = 0
+            <if test="statuses != null and statuses.size() > 0">
+                AND o.status IN
+                <foreach collection="statuses" item="st" open="(" separator="," close=")">
+                    #{st}
+                </foreach>
+            </if>
+            <if test="customerId != null">
+                AND o.partner_id = #{customerId}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (o.order_no LIKE CONCAT('%', #{keyword}, '%')
+                  OR EXISTS (SELECT 1 FROM biz_order_item i
+                              WHERE i.order_id = o.id
+                                AND i.product_name LIKE CONCAT('%', #{keyword}, '%')))
+            </if>
+            <if test="startDate != null">
+                AND o.order_date &gt;= #{startDate}
+            </if>
+            <if test="endDate != null">
+                AND o.order_date &lt;= #{endDate}
+            </if>
+        </where>
+        ORDER BY o.order_date DESC, o.id DESC
+    </select>
+
+    <!-- #38 出库单单头（明细由 BizOrderItemMapper 另查） -->
+    <select id="selectOutboundVOById" resultType="com.easystock.domain.vo.OutboundVO">
+        SELECT <include refid="OutboundColumns"/>
+        <include refid="OutboundJoins"/>
+        WHERE o.order_type = 'OUTBOUND'
+          AND o.del_flag = 0
+          AND o.id = #{id}
+    </select>
+
+    <!--
+      ==================== M6：盘点单（#45 / #47） ====================
+      与入库共用 biz_order / biz_order_item，只是 order_type = 'STOCKTAKE'。
+      盘点单的 total_amount 语义是「差异总额（可为负）」，不是实付金额——
+      这里按原样下发，前端不得把它当销售额。
+    -->
+    <sql id="StocktakeColumns">
+        o.id,
+        o.category_id,
+        o.order_no,
+        o.order_date,
+        o.total_quantity,
+        o.total_amount,
+        o.status,
+        o.remark,
+        o.create_time,
+        o.audit_time,
+        o.audit_by,
+        o.create_by,
+        cu.real_name      AS create_by_name,
+        au.real_name      AS audit_by_name
+    </sql>
+
+    <sql id="StocktakeJoins">
+        FROM biz_order o
+        LEFT JOIN sys_user cu ON cu.id = o.create_by
+        LEFT JOIN sys_user au ON au.id = o.audit_by
+    </sql>
+
+    <!-- #45 盘点单分页列表（不含明细，items 恒 null） -->
+    <select id="selectStocktakePage" resultType="com.easystock.domain.vo.StocktakeVO">
+        SELECT <include refid="StocktakeColumns"/>
+        <include refid="StocktakeJoins"/>
+        <where>
+            o.order_type = 'STOCKTAKE'
+            AND o.del_flag = 0
+            <if test="statuses != null and statuses.size() > 0">
+                AND o.status IN
+                <foreach collection="statuses" item="st" open="(" separator="," close=")">
+                    #{st}
+                </foreach>
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND o.order_no LIKE CONCAT('%', #{keyword}, '%')
+            </if>
+            <if test="startDate != null">
+                AND o.order_date &gt;= #{startDate}
+            </if>
+            <if test="endDate != null">
+                AND o.order_date &lt;= #{endDate}
+            </if>
+        </where>
+        ORDER BY o.order_date DESC, o.id DESC
+    </select>
+
+    <!-- #47 盘点单单头 -->
+    <select id="selectStocktakeVOById" resultType="com.easystock.domain.vo.StocktakeVO">
+        SELECT <include refid="StocktakeColumns"/>
+        <include refid="StocktakeJoins"/>
+        WHERE o.order_type = 'STOCKTAKE'
+          AND o.del_flag = 0
+          AND o.id = #{id}
+    </select>
+
+</mapper>

@@ -1,0 +1,67 @@
+# ===== 存易通 EasyStock · 版本控制忽略清单 =====
+# 约定见 docs/site-spec.md §7.3：只提交源码与文档，不提交任何构建产物、依赖与本地配置
+
+# ---------- 前端 Vue 3 + Vite ----------
+easy-stock-web/node_modules/
+easy-stock-web/dist/
+easy-stock-web/dist-ssr/
+easy-stock-web/.vite/
+easy-stock-web/coverage/
+easy-stock-web/*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# 前端本地环境文件（.env.development / .env.production 需要提交，用于统一配置口径）
+easy-stock-web/.env.local
+easy-stock-web/.env.*.local
+
+# ---------- 后端 Spring Boot + Maven ----------
+easy-stock-server/target/
+easy-stock-server/!.mvn/wrapper/maven-wrapper.jar
+easy-stock-server/logs/
+easy-stock-server/uploads/
+*.class
+*.jar
+*.war
+*.log
+
+# 后端本地覆盖配置（含数据库密码、JWT 密钥，绝不提交）
+easy-stock-server/src/main/resources/application-local.yml
+easy-stock-server/src/main/resources/application-prod.yml
+
+# ---------- IDE / 编辑器 ----------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+!.vscode/extensions.json
+*.swp
+*.swo
+*~
+
+# ---------- 操作系统 ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- 临时与工具 ----------
+*.tmp
+*.bak
+# AI 协作助手的本地记忆与临时脚本（不是项目产物，不提交；但不要删该目录）
+.workbuddy/
+docs/.obsidian/
+
+# ---------- 上传 GitHub 前补充（2026-12-07，git check-ignore 实测） ----------
+# .tmp/ 原靠 *.tmp 意外覆盖，显式写出来更稳（内含 19 MB Playwright node_modules）
+.tmp/
+# PPT 生成工具的操作记录与日志
+.slidep/
+# Python 缓存
+__pycache__/
+*.pyc
+# slidep 逐页源文件（成品是 存易通课程答辩.pptx；以后要改页内容再取消本行）
+存易通课程答辩/slides/

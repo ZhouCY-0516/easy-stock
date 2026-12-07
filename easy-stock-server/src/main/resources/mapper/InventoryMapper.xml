@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!--
+  #52 实时库存列表：inv_stock 驱动，联 base_product 取名称 / 阈值，联 base_category 取分类名。
+
+  三条约定：
+  1. 手写 SQL 自己带 del_flag = 0（MP 的逻辑删除只作用于 BaseMapper 内置方法）。
+  2. alertFlag 由后端算好下发（开发约定第 7 条：业务结论不在前端自算）。
+     HIGH 只在 max_stock > 0 时判定——0 是「不做上限预警」的约定值。
+  3. 排序固定 product_id ASC，避免分页出现重复 / 漏行。
+-->
+<mapper namespace="com.easystock.mapper.InventoryMapper">
+
+    <select id="selectStockPage" resultType="com.easystock.domain.vo.StockVO">
+        SELECT s.product_id,
+               p.product_code,
+               p.product_name,
+               p.spec,
+               p.unit,
+               c.category_name,
+               s.quantity,
+               s.avg_cost,
+               s.total_amount,
+               p.min_stock,
+               p.max_stock,
+               CASE
+                 WHEN s.quantity &lt; p.min_stock THEN 'LOW'
+                 WHEN p.max_stock &gt; 0 AND s.quantity &gt; p.max_stock THEN 'HIGH'
+                 ELSE 'NORMAL'
+               END AS alert_flag
+          FROM inv_stock s
+         INNER JOIN base_product p ON p.id = s.product_id AND p.del_flag = 0
+          LEFT JOIN base_category c ON c.id = p.category_id
+         <where>
+             <if test="categoryId != null">
+                 AND p.category_id = #{categoryId}
+             </if>
+             <if test="keyword != null and keyword != ''">
+                 AND (p.product_name LIKE CONCAT('%', #{keyword}, '%')
+                   OR p.product_code LIKE CONCAT('%', #{keyword}, '%'))
+             </if>
+             <if test="alertOnly">
+                 AND (s.quantity &lt; p.min_stock
+                      OR (p.max_stock &gt; 0 AND s.quantity &gt; p.max_stock))
+             </if>
+         </where>
+         ORDER BY s.product_id ASC
+    </select>
+
+</mapper>
