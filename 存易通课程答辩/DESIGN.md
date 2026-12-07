@@ -37,6 +37,8 @@
 
 本 deck 不需要摄影图。全部用 Box+Text 搭结构图、Table 搭数据、虚线框做**截图占位**（标注「待补：xx 页截图」）。
 
+> ✅ 2026-12-07 更新：上述「截图占位」是 D42 设计阶段的版式约定；**M8 已用 3 张真后端运行截图替换第 9 页占位框**，成品以 `存易通课程答辩.pptx` 为准，本设计稿保留原貌供追溯。
+
 ## 二、逐页
 
 | # | title | type | role | rhythm | layout | visual | visual_role | density | anti_pattern |

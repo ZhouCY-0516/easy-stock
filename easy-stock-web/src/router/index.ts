@@ -25,8 +25,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { getToken } from '@/utils/token'
 
-/** 骨架阶段：除登录页与工作台外，13 个业务页统一指向占位视图（本次交付不实现业务页） */
-const placeholder = () => import('@/views/placeholder/index.vue')
+// 业务路由已全部指向真实页面；骨架阶段的共享占位视图已无引用，此处不再声明。
 
 /**
  * 业务路由元信息（与 §3.1 总表逐行对应）。
