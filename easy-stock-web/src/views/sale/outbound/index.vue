@@ -472,7 +472,13 @@
     >
       <el-skeleton v-if="detailLoading" animated :rows="8" />
 
-      <div v-else-if="detail" class="out-detail">
+      <div v-else-if="detail" class="out-detail es-print-sheet">
+        <!-- D63 · Q14 打印抬头：仅 @media print 下可见，屏幕上不占位 -->
+        <div class="es-print-only es-print-head">
+          <h2>存易通 EasyStock · 销售出库单</h2>
+          <p>单据编号：{{ detail.orderNo }} ｜ 打印时间：{{ printTime }}</p>
+        </div>
+
         <dl class="out-detail__grid">
           <div class="out-detail__cell">
             <dt>出库单号</dt>
@@ -594,6 +600,11 @@
           <span>总数量 <b class="es-num">{{ qty(detail.totalQuantity, 3) }}</b></span>
           <span class="out-sum__sep" aria-hidden="true">｜</span>
           <span>应收金额 <b class="es-num">¥{{ money(detail.payableAmount) }}</b></span>
+        </div>
+
+        <!-- D63 · Q14 打印入口：仅屏幕可见，打印件里不出现按钮 -->
+        <div class="es-no-print es-detail-actions">
+          <el-button @click="printDetail">打印单据</el-button>
         </div>
       </div>
     </el-drawer>
@@ -1235,6 +1246,24 @@ async function openDetail(row: OutboundVO): Promise<void> {
   }
 }
 
+/* ---------------- D63 · Q14 单据打印 ----------------
+   与采购入库页同型：body 临时 class + 全局 `@media print` 白名单隔离。
+   已冲销单的成本三块在页面上是「—」，打印件沿用同一份 detail 渲染结果，
+   不另做角色裁剪（打印是本地行为，看到什么就打什么）。 */
+const printTime = ref('')
+
+function printDetail(): void {
+  if (!detail.value) return
+  printTime.value = new Date().toLocaleString('zh-CN', { hour12: false })
+  document.body.classList.add('es-printing')
+  const restore = (): void => {
+    document.body.classList.remove('es-printing')
+    window.removeEventListener('afterprint', restore)
+  }
+  window.addEventListener('afterprint', restore)
+  window.print()
+}
+
 /* ---------------- 删除（#41，仅草稿） ---------------- */
 const deleteVisible = ref(false)
 const deleteRow = ref<OutboundVO | null>(null)
@@ -1387,6 +1416,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', syncViewport)
+  // D63：路由离开时若打印 class 还在（极端情况 afterprint 未触发），强制还原
+  document.body.classList.remove('es-printing')
 })
 </script>
 

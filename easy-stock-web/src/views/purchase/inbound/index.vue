@@ -439,7 +439,13 @@
     <el-drawer v-model="detailVisible" title="入库单详情" :size="isMobile ? '100%' : '680px'">
       <el-skeleton v-if="detailLoading" animated :rows="8" />
 
-      <div v-else-if="detail" class="in-detail">
+      <div v-else-if="detail" class="in-detail es-print-sheet">
+        <!-- D63 · Q14 打印抬头：仅 @media print 下可见，屏幕上不占位 -->
+        <div class="es-print-only es-print-head">
+          <h2>存易通 EasyStock · 采购入库单</h2>
+          <p>单据编号：{{ detail.orderNo }} ｜ 打印时间：{{ printTime }}</p>
+        </div>
+
         <dl class="in-detail__grid">
           <div class="in-detail__cell">
             <dt>入库单号</dt>
@@ -519,6 +525,11 @@
           <span>总数量 <b class="es-num">{{ qty(detail.totalQuantity, 3) }}</b></span>
           <span class="in-sum__sep" aria-hidden="true">｜</span>
           <span>总金额 <b class="es-num">¥{{ money(detail.totalAmount) }}</b></span>
+        </div>
+
+        <!-- D63 · Q14 打印入口：仅屏幕可见，打印件里不出现按钮 -->
+        <div class="es-no-print es-detail-actions">
+          <el-button @click="printDetail">打印单据</el-button>
         </div>
       </div>
     </el-drawer>
@@ -1065,6 +1076,26 @@ async function openDetail(row: InboundVO): Promise<void> {
   }
 }
 
+/* ---------------- D63 · Q14 单据打印 ----------------
+   浏览器打印本身是整页行为，靠全局 `@media print` + body 临时 class 做隔离：
+   打印期间只保留 `.es-print-sheet`（本抽屉的详情内容），顶栏 / 菜单 / 遮罩 /
+   操作按钮全部隐藏；afterprint 触发后移除 class，避免残留状态影响页面。
+   ⚠ 不用 Element Plus 抽屉的内部 class 做选择器——它 teleport 到 body，
+     内部层级随组件库版本变动，靠自定义 class 才稳。 */
+const printTime = ref('')
+
+function printDetail(): void {
+  if (!detail.value) return
+  printTime.value = new Date().toLocaleString('zh-CN', { hour12: false })
+  document.body.classList.add('es-printing')
+  const restore = (): void => {
+    document.body.classList.remove('es-printing')
+    window.removeEventListener('afterprint', restore)
+  }
+  window.addEventListener('afterprint', restore)
+  window.print()
+}
+
 /* ---------------- 删除（#33，仅草稿） ---------------- */
 const deleteVisible = ref(false)
 const deleteRow = ref<InboundVO | null>(null)
@@ -1196,6 +1227,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', syncViewport)
+  // D63：路由离开时若打印 class 还在（极端情况 afterprint 未触发），强制还原
+  document.body.classList.remove('es-printing')
 })
 </script>
 

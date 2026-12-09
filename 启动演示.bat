@@ -30,7 +30,7 @@ echo.
 start "" "http://localhost:5173"
 
 echo Opened http://localhost:5173
-echo Login page: click the demo-account fill button.
+echo Login page: enter your account manually (see docs/user-manual.md).
 echo API docs:   http://localhost:8080/doc.html
 echo.
 pause
