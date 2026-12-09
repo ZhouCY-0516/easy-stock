@@ -44,14 +44,25 @@ check('A8 site-spec 有 D63 变更注记', 'D63 变更' in site and 'D63' in sit
 check('A9 site-spec 注记仍禁止 Excel 导出', 'FR-66' in site and 'R-8' in site)
 
 # ---------- 二、实现：只碰约定的 3 个前端文件 ----------
-# 断言要在「提交前」「提交后」「脚本自身有未提交改动」三种状态下都能复跑：
-# 取工作区 diff 与最新提交（HEAD）文件清单的并集，任一来源都能提供完整集合。
+# 断言要在「提交前」「提交后」「HEAD 之后又有小提交」三种状态下都能复跑：
+# 来源 = 工作区 diff ∪ 「D63 特性提交」的文件清单。特性提交按 commit message
+# 定位而不硬编码 hash，这样后续任何小提交都不会让清单变空、误判 B1。
 import subprocess
-changed = set()
-for cmd in (['git', 'diff', '--name-only'],
-            ['git', 'show', '--pretty=format:', '--name-only', 'HEAD']):
-    r = subprocess.run(cmd, cwd=str(ROOT), capture_output=True)
-    changed |= {ln.strip() for ln in r.stdout.decode('utf-8', errors='replace').splitlines() if ln.strip()}
+
+
+def git_names(args):
+    r = subprocess.run(['git'] + args, cwd=str(ROOT), capture_output=True)
+    return {ln.strip() for ln in r.stdout.decode('utf-8', errors='replace').splitlines() if ln.strip()}
+
+
+changed = git_names(['diff', '--name-only'])
+r = subprocess.run(['git', 'log', '--all', '--format=%H', '--grep=Q14 单据打印补实现', '-1'],
+                   cwd=str(ROOT), capture_output=True)
+d63 = r.stdout.decode('utf-8', errors='replace').strip().splitlines()
+if d63:
+    changed |= git_names(['show', '--pretty=format:', '--name-only', d63[0]])
+else:
+    changed |= git_names(['show', '--pretty=format:', '--name-only', 'HEAD'])
 src_changed = {c for c in changed if c.startswith('easy-stock-web/src/')}
 allowed_src = {
     'easy-stock-web/src/styles/index.scss',
