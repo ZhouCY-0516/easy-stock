@@ -44,11 +44,14 @@ check('A8 site-spec 有 D63 变更注记', 'D63 变更' in site and 'D63' in sit
 check('A9 site-spec 注记仍禁止 Excel 导出', 'FR-66' in site and 'R-8' in site)
 
 # ---------- 二、实现：只碰约定的 3 个前端文件 ----------
-changed = set()
+# 断言要在「提交前」「提交后」「脚本自身有未提交改动」三种状态下都能复跑：
+# 取工作区 diff 与最新提交（HEAD）文件清单的并集，任一来源都能提供完整集合。
 import subprocess
-r = subprocess.run(['git', 'diff', '--name-only'], cwd=str(ROOT), capture_output=True)
-for ln in r.stdout.decode('utf-8', errors='replace').splitlines():
-    changed.add(ln.strip())
+changed = set()
+for cmd in (['git', 'diff', '--name-only'],
+            ['git', 'show', '--pretty=format:', '--name-only', 'HEAD']):
+    r = subprocess.run(cmd, cwd=str(ROOT), capture_output=True)
+    changed |= {ln.strip() for ln in r.stdout.decode('utf-8', errors='replace').splitlines() if ln.strip()}
 src_changed = {c for c in changed if c.startswith('easy-stock-web/src/')}
 allowed_src = {
     'easy-stock-web/src/styles/index.scss',
