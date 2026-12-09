@@ -50,7 +50,7 @@
 | `docs/milestone-log.md` | **里程碑与迭代回顾台账**：14 份开发日志整理成里程碑总表 + 逐轮「验收 → 遗留 → 下一轮」回顾 + 如实说明的任务分工 | 复评查过程与各轮交付证据 | 71 |
 | `docs/test-evidence-index.md` | **测试证据索引**：10 个脚本逐项定位 + 结果文档 + 13 步演示验证口径 + 未覆盖项如实标注 | 复评查测试证据 | 51 |
 | `docs/review-response.md` | **初评意见补充说明（复评参考）**：扣分点 → 已补材料对照、成员参与如实说明、提交范围提示 | 复评时交给老师参考 | 40 |
-| `docs/collaboration/T-ITER-01-start-scripts.md` | **后续迭代任务书 ①**：启动脚本通用化（只允许改 `_start_backend.bat` / `start-demo.sh`，含 A1–A7 验收标准与自查命令） | 队友按此任务 fork / 建分支 / 发 PR（**待执行**） | 98 |
+| `docs/collaboration/T-ITER-01-start-scripts.md` | **后续迭代任务书 ①**：启动脚本通用化（只允许改 `_start_backend.bat` / `start-demo.sh`，含 A1–A8 验收标准与自查命令） | 队友按此任务 fork / 建分支 / 发 PR（**待执行**） | 103 |
 | `docs/collaboration/T-ITER-02-manual-walkthrough.md` | **后续迭代任务书 ②**：用户手册 §七 15 个页面条目 + §十 Q1–Q20 逐页复走（只新增 1 份记录，含 B1–B7 验收标准） | 队友按此任务 fork / 建分支 / 发 PR（**待执行**） | 117 |
 | `docs/design-spec.md` | **视觉设计规范**：配色 tokens、四态色、字体阶梯、间距栅格、组件样式、ECharts 调色板、页面线框 | 写前端页面前先读 | 1580 |
 | `docs/architecture-design.md` | **概要设计说明书**：总体架构图、技术分层、模块划分、安全与异常处理、**定稿前两轮交叉核对清单** | 讲系统架构时 | 1377 |

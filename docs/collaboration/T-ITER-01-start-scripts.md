@@ -29,15 +29,18 @@
 | `_start_backend.bat` | 11 | `"%MVN%" -o -Dmaven.repo.local="%M2REPO%" spring-boot:run` | ✅ 可调整调用方式 |
 | `start-demo.sh` | 10–12 | `JAVA_HOME` / `MVN` / `M2REPO` 用 `${变量:-D:/dev/...}` 给了同样的默认值 | ✅ 要改 |
 | `start-demo.sh` | 20–24 | 已有「找不到 Maven 就报错退出」的判断 | ⚠️ 保留并扩展到三项 |
+| `start-demo.sh` | 54 | `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort` | ❌ **命令不要改** |
 | `启动演示.bat` | 全文 | 纯调度 + `ping` 延时 + 端口检查，`%~dp0` 相对定位，无写死路径 | ❌ **不要改** |
-| `_start_frontend.bat` | 全文 | `npm run preview -- --host 127.0.0.1 --port 5173 --strictPort` | ❌ **不要改** |
+| `_start_frontend.bat` | 15 | `npm run preview -- --host 127.0.0.1 --port 5173 --strictPort`（读预构建 `dist/`） | ❌ **不要改** |
+
+> **两侧启动模式的既有差异（2026-12-09 复核口径）**：Windows 侧 `_start_frontend.bat` 用 `npm run preview`，Git Bash / Linux / macOS 侧 `start-demo.sh` 用 `npm run dev`。两者**都是当前既定的正确状态**，本任务一律保持原样、不统一、不互相拉齐；「不统一」的理由见第五节约束 4。
 
 ## 五、硬性约束（护栏，违反要打回）
 
-1. **只允许改** `_start_backend.bat` 和 `start-demo.sh` 两个文件。
+1. **只允许改** `_start_backend.bat` 和 `start-demo.sh` 两个文件；`_start_frontend.bat`、`启动演示.bat` 尤其不要动。
 2. **禁止修改**：`easy-stock-web/src/**`、`easy-stock-server/src/**`、`easy-stock-web/mock/**`、`vite.config.ts`、`docs/**`（含 README）、`*.sql`、答辩 PPT。
 3. 不得新增 / 删除页面、接口、数据库表，不得改动任何已冻结的决策口径。
-4. **前端启动方式不能变**：必须继续 `npm run preview`（读预构建 `dist/`）、端口 5173、`VITE_USE_MOCK=false`。后端 CORS 白名单只放行 `localhost:5173` / `127.0.0.1:5173` / 4173，换端口会 403。
+4. **所有启动命令一律保持原样，一个字都不要改**：`_start_frontend.bat` 继续 `npm run preview`（读预构建 `dist/`），`start-demo.sh` 继续 `npm run dev`；两侧同为端口 5173、`VITE_USE_MOCK=false`。两侧模式不一致是**既有事实**，本任务**不统一、不互相拉齐** —— 把 sh 侧改成 preview 会让它额外依赖预先 `npm run build` 产出 `dist/`，该链路在 Git Bash / Linux / macOS 从未实测，属于扩大范围。后端 CORS 白名单只放行 `localhost:5173` / `127.0.0.1:5173` / 4173，换端口会 403。（本条口径 2026-12-09 复核定稿。）
 5. **`.bat` 保持纯 ASCII**：历史上中文提示在 cmd 下乱码过，脚本内提示语一律英文；不要用 `timeout.exe`（在本机不可靠），延时沿用 `ping`。
 6. 改了 `src/` 或 `vite.config.ts` 才需要 `npm run build`；本任务**不需要**重新构建，`dist/` 不受影响。
 
@@ -52,6 +55,7 @@
 | A5 | 模拟「依赖不在原路径」的场景（例如改用另一处 JDK / Maven，或临时重命名原目录）仍能启动，或明确报出可读提示 |
 | A6 | `start-demo.sh` 在 Git Bash 下 `bash -n` 语法检查通过；`.bat` 在 cmd 下无乱码 |
 | A7 | `git diff --stat` 只涉及上述两个文件 |
+| A8 | 两个脚本里的 `npm run` 命令行、端口参数与 `VITE_USE_MOCK` 与改动前**逐字一致**；`git diff` 中不出现这些行的增删 |
 
 > A4 / A5 若因没有第二台环境而**无法实测**，就在 PR 里如实写「未验证 + 原因」，不要写通过。这条比结果更重要。
 
@@ -61,6 +65,7 @@
 git diff --stat
 git diff -- _start_backend.bat start-demo.sh
 grep -n "D:" _start_backend.bat start-demo.sh
+git diff -- _start_backend.bat start-demo.sh | grep -E "^[+-].*(npm run|VITE_USE_MOCK|--port)" && echo "CHECK: 启动命令被改动，请还原" || echo "OK: 启动命令未改动"
 bash -n start-demo.sh
 git status --short
 ```
@@ -75,7 +80,7 @@ git status --short
    ```
    SSH key 或 PAT 必须来自**你自己的账号**，不要借用别人的凭据。
 4. 建分支（建议 `iter/start-scripts-portable`）→ commit → push → 发 PR 到 `master`。
-5. PR 描述里写清：姓名 / 学号、改了哪两个文件、六条验收标准逐条结论、怎么验的、哪些没验。
+5. PR 描述里写清：姓名 / 学号、改了哪两个文件、八条验收标准逐条结论、怎么验的、哪些没验。
 6. 由负责人 review 后合并。**不要自己直接推 `master`，不要改写已有 commit，不要 force push。**
 
 ## 九、如实记录要求
